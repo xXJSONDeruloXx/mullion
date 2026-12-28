@@ -291,6 +291,11 @@ unix_WMTGetOSVersion(uint64_t *major, uint64_t *minor, uint64_t *patch) {
   });
   if (major)
     *major = version.majorVersion;
+#ifdef MULLION_IOS
+  // iOS 17 and 18 have the Metal of macOS 14 and 15, and from 26 on the numbers are the same
+  if (major && *major < 26)
+    *major -= 3;
+#endif
   if (minor)
     *minor = version.minorVersion;
   if (patch)

@@ -60,7 +60,7 @@ static const int SIGNALS[] = {
 static bool
 temporal_scaler_motion(MTLFXTemporalScalerDescriptor *desc, const struct WMTFXTemporalScalerInfo *info) {
 #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 270000
-  if (@available(macOS 27.0, *)) {
+  if (@available(macOS 27.0, iOS 27.0, *)) {
     desc.jitteredMotionVectorsEnabled = info->jittered_motion_vectors;
     if (info->output_resolution_motion_vectors) {
       if (![desc respondsToSelector:@selector(setOutputResolutionMotionVectorsEnabled:)])
@@ -162,7 +162,7 @@ temporal_scaler_warm(id<MTLDevice> device, id<MTLFXTemporalScaler> scaler, const
 
 static void
 temporal_scaler_offsets(id object, const struct WMTFXTemporalScalerProps *props) {
-  if (@available(macOS 27.0, *)) {
+  if (@available(macOS 27.0, iOS 27.0, *)) {
 #if __MAC_OS_X_VERSION_MAX_ALLOWED < 270000
     id<WMTTemporalOffsets> scaler = object;
 #else
@@ -183,7 +183,7 @@ temporal_scaler_offsets(id object, const struct WMTFXTemporalScalerProps *props)
 
 // As temporal_scaler_warm, for a Metal 4 scaler
 static void
-API_AVAILABLE(macos(26.0)) temporal_scaler_warm4(id<MTLDevice> device, id<MTL4FXTemporalScaler> scaler,
+API_AVAILABLE(macos(26.0), ios(26.0)) temporal_scaler_warm4(id<MTLDevice> device, id<MTL4FXTemporalScaler> scaler,
                                                  const struct WMTFXTemporalScalerInfo *info) {
   @autoreleasepool {
     id<MTLTexture> textures[5] = {nil, nil, nil, nil, nil};
@@ -242,7 +242,7 @@ unix_MTLDevice_newSpatialScaler(obj_handle_t device_handle, const struct WMTFXSp
       desc.colorProcessingMode = MTLFXSpatialScalerColorProcessingModeHDR;
     if (!metal4)
       return (obj_handle_t)[desc newSpatialScalerWithDevice:device];
-    if (@available(macOS 26.0, *)) {
+    if (@available(macOS 26.0, iOS 26.0, *)) {
       id<MTL4Compiler> compiler;
       if ([MTLFXSpatialScalerDescriptor supportsMetal4FX:device] && (compiler = device_compiler(device)))
         return (obj_handle_t)[desc newSpatialScalerWithDevice:device compiler:compiler];
@@ -274,7 +274,7 @@ unix_MTLDevice_newTemporalScaler(obj_handle_t device_handle, const struct WMTFXT
     desc.autoExposureEnabled = info->auto_exposure;
     temporal_scaler_reactive(desc, info);
 
-    if (@available(macOS 26.0, *)) {
+    if (@available(macOS 26.0, iOS 26.0, *)) {
       if (metal4) {
         id<MTL4Compiler> compiler;
         id<MTL4FXTemporalScaler> scaler;
@@ -290,7 +290,7 @@ unix_MTLDevice_newTemporalScaler(obj_handle_t device_handle, const struct WMTFXT
       return NULL_OBJECT_HANDLE;
 
     struct sigaction old_action[sizeof(SIGNALS) / sizeof(int)], new_action;
-    if (@available(macOS 16, *)) {} else {
+    if (@available(macOS 16, iOS 26, *)) {} else {
       new_action.sa_handler = temp_handler;
       sigemptyset(&new_action.sa_mask);
       new_action.sa_flags = 0;
@@ -302,7 +302,7 @@ unix_MTLDevice_newTemporalScaler(obj_handle_t device_handle, const struct WMTFXT
     if (scaler && warm)
       temporal_scaler_warm(device, scaler, info);
 
-    if (@available(macOS 16, *)) {} else {
+    if (@available(macOS 16, iOS 26, *)) {} else {
       for (unsigned int i = 0; i < sizeof(SIGNALS) / sizeof(int); i++)
         sigaction(SIGNALS[i], &old_action[i], NULL);
     }
@@ -313,7 +313,7 @@ unix_MTLDevice_newTemporalScaler(obj_handle_t device_handle, const struct WMTFXT
 obj_handle_t
 unix_MTLDevice_newDenoisedScaler(obj_handle_t device_handle, const struct WMTFXDenoisedScalerInfo *info, bool metal4) {
   @autoreleasepool {
-    if (@available(macOS 26.0, *)) {
+    if (@available(macOS 26.0, iOS 26.0, *)) {
       id<MTLDevice> device = (id<MTLDevice>)device_handle;
       MTLFXTemporalDenoisedScalerDescriptor *desc;
       id<MTL4Compiler> compiler = nil;
@@ -357,7 +357,7 @@ unix_MTLDevice_newFrameInterpolator(
     obj_handle_t device_handle, const struct WMTFXFrameInterpolatorInfo *info, bool metal4
 ) {
   @autoreleasepool {
-    if (@available(macOS 27.0, *)) {
+    if (@available(macOS 27.0, iOS 27.0, *)) {
       id<MTLDevice> device = (id<MTLDevice>)device_handle;
       MTLFXFrameInterpolatorDescriptor *desc;
       id<MTL4Compiler> compiler = nil;
@@ -400,7 +400,7 @@ bool
 unix_MTLDevice_supportsFXDenoisedScaler(obj_handle_t device_handle, bool metal4) {
   id<MTLDevice> device = (id<MTLDevice>)device_handle;
   // "MetalFX denoised upscaling", Apple9
-  if (@available(macOS 26.0, *))
+  if (@available(macOS 26.0, iOS 26.0, *))
     return metal4 ? [MTLFXTemporalDenoisedScalerDescriptor supportsMetal4FX:device]
                   : [MTLFXTemporalDenoisedScalerDescriptor supportsDevice:device];
   return false;
@@ -412,7 +412,7 @@ unix_MTLDevice_temporalScalerSupport(obj_handle_t device_handle, struct WMTFXTem
   support->input_content_min_scale = [MTLFXTemporalScalerDescriptor supportedInputContentMinScaleForDevice:device];
   support->input_content_max_scale = [MTLFXTemporalScalerDescriptor supportedInputContentMaxScaleForDevice:device];
   support->content_offsets = support->output_resolution_motion_vectors = false;
-  if (@available(macOS 27.0, *)) {
+  if (@available(macOS 27.0, iOS 27.0, *)) {
     support->content_offsets = true;
 #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 270000
     support->output_resolution_motion_vectors =
@@ -470,7 +470,7 @@ void
 unix_MTLCommandBuffer_encodeDenoisedScale(
     obj_handle_t cmdbuf, obj_handle_t scaler_handle, const struct WMTFXDenoisedScaleArgs *args, bool metal4
 ) {
-  if (@available(macOS 26.0, *)) {
+  if (@available(macOS 26.0, iOS 26.0, *)) {
     id<MTLFXTemporalDenoisedScaler> scaler = (id<MTLFXTemporalDenoisedScaler>)scaler_handle;
     const obj_handle_t textures[] = {args->color,  args->depth,     args->motion, args->diffuse_albedo,
                                      args->specular_albedo, args->normal, args->roughness,
@@ -537,7 +537,7 @@ void
 unix_MTLCommandBuffer_encodeFrameInterpolation(
     obj_handle_t cmdbuf, obj_handle_t interpolator_handle, const struct WMTFXFrameInterpolateArgs *args, bool metal4
 ) {
-  if (@available(macOS 27.0, *)) {
+  if (@available(macOS 27.0, iOS 27.0, *)) {
     id<MTLFXFrameInterpolator> interpolator = (id<MTLFXFrameInterpolator>)interpolator_handle;
     const obj_handle_t textures[] = {args->color, args->depth, args->motion, args->ui, args->output};
     interpolator.colorTexture = (id<MTLTexture>)args->color;

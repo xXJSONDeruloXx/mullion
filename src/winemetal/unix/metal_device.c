@@ -12,7 +12,7 @@
 
 @protocol MTLDeviceSPI <MTLDevice>
 #if __MAC_OS_X_VERSION_MAX_ALLOWED < 260400
-- (BOOL)supportsPlacementSparse API_AVAILABLE(macos(26.4));
+- (BOOL)supportsPlacementSparse API_AVAILABLE(macos(26.4), ios(26.4));
 #endif
 @end
 
@@ -165,7 +165,7 @@ unix_MTLDevice_newSamplerState(obj_handle_t device_handle, struct WMTSamplerInfo
     sampler_desc.normalizedCoordinates = info->normalized_coords;
     sampler_desc.supportArgumentBuffers = info->support_argument_buffers;
     if (info->reduction_mode != WMTSamplerReductionModeWeightedAverage) {
-      if (@available(macOS 26.0, *))
+      if (@available(macOS 26.0, iOS 26.0, *))
         sampler_desc.reductionMode = (MTLSamplerReductionMode)info->reduction_mode;
     }
     // the property MoltenVK sets for VK_EXT_non_seamless_cube_map (MTLSamplerDescriptor+MoltenVK.m); a device without it
@@ -268,7 +268,7 @@ fill_texture_descriptor(MTLTextureDescriptor *desc, struct WMTTextureInfo *info)
   if (info->usage & WMTTextureUsageLossyCompression)
     desc.compressionType = MTLTextureCompressionTypeLossy;
   desc.resourceOptions = (MTLResourceOptions)info->options;
-  if (@available(macOS 26.0, *))
+  if (@available(macOS 26.0, iOS 26.0, *))
     desc.placementSparsePageSize = (MTLSparsePageSize)info->placement_sparse_page_size;
 };
 
@@ -349,12 +349,38 @@ unix_MTLTexture_newTextureView(
   }
 }
 
+#ifdef MULLION_IOS
+// Mullion's own shaders can come as source where they are built without Apple's compiler. a library of Metal's begins
+// with MTLB
+static id<MTLLibrary>
+new_library(id<MTLDevice> device, dispatch_data_t data, NSError **err) {
+  const void *bytes = NULL;
+  size_t size = 0;
+  dispatch_data_t whole = dispatch_data_create_map(data, &bytes, &size);
+  id<MTLLibrary> library = nil;
+  if (size >= 4 && !memcmp(bytes, "MTLB", 4)) {
+    library = [device newLibraryWithData:data error:err];
+  } else {
+    NSString *source = [[NSString alloc] initWithBytes:bytes length:size encoding:NSUTF8StringEncoding];
+    MTLCompileOptions *options = [[MTLCompileOptions alloc] init];
+    options.languageVersion = MTLLanguageVersion3_2;
+    library = [device newLibraryWithSource:source options:options error:err];
+    [options release];
+    [source release];
+  }
+  dispatch_release(whole);
+  return library;
+}
+#else
+#define new_library(device, data, err) [device newLibraryWithData:data error:err]
+#endif
+
 obj_handle_t
 unix_MTLDevice_newLibrary(obj_handle_t device_handle, obj_handle_t data, obj_handle_t *err_out) {
   @autoreleasepool {
     id<MTLDevice> device = (id<MTLDevice>)device_handle;
     NSError *err = NULL;
-    obj_handle_t ret = (obj_handle_t)[device newLibraryWithData:(dispatch_data_t)data error:&err];
+    obj_handle_t ret = (obj_handle_t)new_library(device, (dispatch_data_t)data, &err);
     if (err_out)
       *err_out = (obj_handle_t)[err retain];
     return ret;
@@ -518,7 +544,7 @@ unix_MTLDevice_newRenderPipelineState(
 
 // the device's Metal 4 compiler, made once
 id<MTL4Compiler>
-API_AVAILABLE(macos(26.0)) device_compiler(id<MTLDevice> device) {
+API_AVAILABLE(macos(26.0), ios(26.0)) device_compiler(id<MTLDevice> device) {
   static char key;
   @synchronized(device) {
     id<MTL4Compiler> compiler = objc_getAssociatedObject(device, &key);
@@ -619,7 +645,7 @@ unix_MTLTexture_replaceRegion(
 static bool
 vertex_values_work(id<MTLDevice> device) {
   bool works = false;
-  if (@available(macOS 26.0, *)) {
+  if (@available(macOS 26.0, iOS 26.0, *)) {
     @autoreleasepool {
       NSString *source = @"#include <metal_stdlib>\n"
                           "using namespace metal;\n"
@@ -693,7 +719,7 @@ unix_MTLDevice_supportsShaderBarycentricCoordinates(obj_handle_t device_handle) 
 static bool
 probe_sampler_reduction(id<MTLDevice> device) {
   bool honoured = false;
-  if (@available(macOS 26.0, *)) {
+  if (@available(macOS 26.0, iOS 26.0, *)) {
     @autoreleasepool {
       NSString *source = @"#include <metal_stdlib>\n"
                           "using namespace metal;\n"
@@ -926,7 +952,7 @@ unix_MTLRenderPipelineState_maxTotalThreadgroupsPerMeshGrid(obj_handle_t pipelin
 bool
 unix_MTLDevice_supportsPlacementSparse(obj_handle_t device_handle) {
   id<MTLDeviceSPI> device = (id<MTLDeviceSPI>)device_handle;
-  if (@available(macOS 26.4, *))
+  if (@available(macOS 26.4, iOS 26.4, *))
     return [device supportsPlacementSparse];
   return false;
 }
@@ -950,7 +976,7 @@ unix_MTLDevice_newPlacementSparseBuffer(
 ) {
   @autoreleasepool {
     id<MTLBuffer> buffer = nil;
-    if (@available(macOS 26.0, *))
+    if (@available(macOS 26.0, iOS 26.0, *))
       buffer = [(id<MTLDevice>)device newBufferWithLength:length
                                                   options:(MTLResourceOptions)options
                                   placementSparsePageSize:(MTLSparsePageSize)page_size];
@@ -974,7 +1000,7 @@ unix_MTLDevice_sparseTailHolds(
   bool holds = true;
   *first_mip = 0;
   *bytes_out = 0;
-  if (@available(macOS 26.0, *)) {
+  if (@available(macOS 26.0, iOS 26.0, *)) {
     @autoreleasepool {
       id<MTLDevice> device = (id<MTLDevice>)device_handle;
       struct WMTTextureInfo info = *info_in;
@@ -1085,7 +1111,7 @@ unix_MTLDevice_sparseTailHolds(
 obj_handle_t
 unix_MTLDevice_newMTL4CommandQueue(obj_handle_t device) {
   @autoreleasepool {
-    if (@available(macOS 26.0, *))
+    if (@available(macOS 26.0, iOS 26.0, *))
       return (obj_handle_t)[(id<MTLDevice>)device newMTL4CommandQueue];
     return 0;
   }
@@ -1106,7 +1132,7 @@ unix_MTL4CommandQueue_updateMappings(
     obj_handle_t queue_handle, obj_handle_t resource, bool texture, obj_handle_t heap, const void *operations,
     uint64_t count
 ) {
-  if (@available(macOS 26.0, *)) {
+  if (@available(macOS 26.0, iOS 26.0, *)) {
     id<MTL4CommandQueue> queue = (id<MTL4CommandQueue>)queue_handle;
     if (texture)
       [queue updateTextureMappings:(id<MTLTexture>)resource
@@ -1126,7 +1152,7 @@ unix_MTL4CommandQueue_copyMappings(
     obj_handle_t queue_handle, obj_handle_t source, obj_handle_t destination, bool texture, const void *operations,
     uint64_t count
 ) {
-  if (@available(macOS 26.0, *)) {
+  if (@available(macOS 26.0, iOS 26.0, *)) {
     id<MTL4CommandQueue> queue = (id<MTL4CommandQueue>)queue_handle;
     if (texture)
       [queue copyTextureMappingsFromTexture:(id<MTLTexture>)source
@@ -1143,7 +1169,7 @@ unix_MTL4CommandQueue_copyMappings(
 
 void
 unix_MTL4CommandQueue_event(obj_handle_t queue_handle, obj_handle_t event_handle, uint64_t value, bool wait) {
-  if (@available(macOS 26.0, *)) {
+  if (@available(macOS 26.0, iOS 26.0, *)) {
     id<MTL4CommandQueue> queue = (id<MTL4CommandQueue>)queue_handle;
     id<MTLEvent> event = (id<MTLEvent>)event_handle;
     if (wait)
@@ -1341,7 +1367,7 @@ unix_MTLDevice_newHeap(obj_handle_t device_handle, const struct WMTHeapInfo *inf
     desc.type = (MTLHeapType)info->type;
     if (desc.type == MTLHeapTypeSparse)
       desc.sparsePageSize = (MTLSparsePageSize)info->sparse_page_size;
-    else if (@available(macOS 26.0, *))
+    else if (@available(macOS 26.0, iOS 26.0, *))
       desc.maxCompatiblePlacementSparsePageSize = (MTLSparsePageSize)info->sparse_page_size;
     desc.size = info->size;
 
@@ -1461,7 +1487,7 @@ unix_MTLDevice_newLibraryWithSource(
     // may predate what the source uses (a Wine loader linked against an old SDK gets MSL 2.4, without mesh shaders):
     // ask for the newest this macOS has
     MTLCompileOptions *options = [[MTLCompileOptions alloc] init];
-    if (@available(macOS 26.0, *))
+    if (@available(macOS 26.0, iOS 26.0, *))
       options.languageVersion = MTLLanguageVersion4_0;
     else
       options.languageVersion = MTLLanguageVersion3_2;
@@ -1624,7 +1650,7 @@ bool
 unix_MTLDevice_sparseResidencyInTiles(obj_handle_t device_handle) {
   id<MTLDeviceSPI> device = (id<MTLDeviceSPI>)device_handle;
   bool ret = false;
-  if (@available(macOS 26.4, *)) {
+  if (@available(macOS 26.4, iOS 26.4, *)) {
     @autoreleasepool {
       const MTLSparsePageSize page_size = MTLSparsePageSize16;
       NSUInteger page = [device supportsPlacementSparse] ? [device sparseTileSizeInBytesForSparsePageSize:page_size] : 0;

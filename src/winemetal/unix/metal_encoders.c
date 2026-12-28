@@ -113,7 +113,7 @@ renderCommandEncoder(
   fill_render_pass(descriptor, info, (struct WMTRenderAttachments){0});
   // before macOS 26 a pass stores its counts, and a GPU that starts the pass over loses those before
   if (info->visibility_accumulate) {
-    if (@available(macOS 26.0, *))
+    if (@available(macOS 26.0, iOS 26.0, *))
       descriptor.visibilityResultType = MTLVisibilityResultTypeAccumulate;
   }
 
@@ -225,7 +225,7 @@ enum {
 };
 
 @class MullionMetal4Parts, MullionMetal4QueueState, MullionMetal4Encoder;
-API_AVAILABLE(macos(26.0)) @interface MullionMetal4Buffer : NSObject {
+API_AVAILABLE(macos(26.0), ios(26.0)) @interface MullionMetal4Buffer : NSObject {
 @public
   MullionMetal4Parts *reusable;
   id<MTLDevice> device;
@@ -287,7 +287,7 @@ API_AVAILABLE(macos(26.0)) @interface MullionMetal4Buffer : NSObject {
 - (void)fail:(NSError *)error;
 @end
 
-API_AVAILABLE(macos(26.0)) @interface MullionMetal4Encoder : NSObject {
+API_AVAILABLE(macos(26.0), ios(26.0)) @interface MullionMetal4Encoder : NSObject {
 @public
   MullionMetal4Buffer *owner;
   id<MTL4CommandEncoder> encoder;
@@ -324,7 +324,7 @@ API_AVAILABLE(macos(26.0)) @interface MullionMetal4Encoder : NSObject {
 // what a command buffer the GPU is done with leaves for the queue's next ones: its residency set with what it
 // used still in it (`carried`), and its argument tables, with nothing bound: a new set took two microseconds
 // and each new table one, where they were measured, of every command buffer of a frame of many submissions
-API_AVAILABLE(macos(26.0)) @interface MullionMetal4Parts : NSObject {
+API_AVAILABLE(macos(26.0), ios(26.0)) @interface MullionMetal4Parts : NSObject {
 @public
   MullionMetal4Parts *next;
   id<MTL4CommandBuffer> buffer;
@@ -362,7 +362,7 @@ API_AVAILABLE(macos(26.0)) @interface MullionMetal4Parts : NSObject {
 
 // the queue owns both lists and the feedback counts. a part in reserve has a full frame to find another user.
 static char metal4_queue_key;
-API_AVAILABLE(macos(26.0)) @interface MullionMetal4QueueState : NSObject {
+API_AVAILABLE(macos(26.0), ios(26.0)) @interface MullionMetal4QueueState : NSObject {
 @public
   MullionMetal4Parts *active, *reserve;
   struct WMTMetal4QueueFeedback feedback;
@@ -370,7 +370,7 @@ API_AVAILABLE(macos(26.0)) @interface MullionMetal4QueueState : NSObject {
 @end
 
 static void
-API_AVAILABLE(macos(26.0)) metal4_release_parts(MullionMetal4Parts *part) {
+API_AVAILABLE(macos(26.0), ios(26.0)) metal4_release_parts(MullionMetal4Parts *part) {
   while (part) {
     MullionMetal4Parts *next = part->next;
     [part release];
@@ -394,7 +394,7 @@ API_AVAILABLE(macos(26.0)) metal4_release_parts(MullionMetal4Parts *part) {
 
 // after encoding, reuse the lookup cache for removals. the caller keeps the set alive through commit.
 static bool
-API_AVAILABLE(macos(26.0)) metal4_remove_allocations(MullionMetal4Buffer *state, NSSet *resources) {
+API_AVAILABLE(macos(26.0), ios(26.0)) metal4_remove_allocations(MullionMetal4Buffer *state, NSSet *resources) {
   NSUInteger remaining = resources.count, count = 0;
   if (!remaining)
     return false;
@@ -540,7 +540,7 @@ API_AVAILABLE(macos(26.0)) metal4_remove_allocations(MullionMetal4Buffer *state,
 @end
 
 static void
-API_AVAILABLE(macos(26.0)) metal4_resident(MullionMetal4Buffer *state, id<MTLAllocation> resource) {
+API_AVAILABLE(macos(26.0), ios(26.0)) metal4_resident(MullionMetal4Buffer *state, id<MTLAllocation> resource) {
   if (!resource)
     return;
   uintptr_t h = (uintptr_t)resource;
@@ -563,20 +563,20 @@ API_AVAILABLE(macos(26.0)) metal4_resident(MullionMetal4Buffer *state, id<MTLAll
 }
 
 static MTLGPUAddress
-API_AVAILABLE(macos(26.0)) metal4_address(MullionMetal4Buffer *state, obj_handle_t buffer) {
+API_AVAILABLE(macos(26.0), ios(26.0)) metal4_address(MullionMetal4Buffer *state, obj_handle_t buffer) {
   metal4_resident(state, (id<MTLBuffer>)buffer);
   return [(id<MTLBuffer>)buffer gpuAddress];
 }
 
 static MTL4BufferRange
-API_AVAILABLE(macos(26.0)) metal4_range(MullionMetal4Buffer *state, obj_handle_t buffer, uint64_t offset) {
+API_AVAILABLE(macos(26.0), ios(26.0)) metal4_range(MullionMetal4Buffer *state, obj_handle_t buffer, uint64_t offset) {
   return MTL4BufferRangeMake(
       buffer ? metal4_address(state, buffer) + offset : 0, buffer ? [(id<MTLBuffer>)buffer length] - offset : 0
   );
 }
 
 static id<MTL4ArgumentTable>
-API_AVAILABLE(macos(26.0)) metal4_table(MullionMetal4Encoder *state, unsigned stage) {
+API_AVAILABLE(macos(26.0), ios(26.0)) metal4_table(MullionMetal4Encoder *state, unsigned stage) {
   MullionMetal4Buffer *owner = state->owner;
   if (!owner->tables[stage]) {
     MTL4ArgumentTableDescriptor *desc = [[MTL4ArgumentTableDescriptor alloc] init];
@@ -608,7 +608,7 @@ API_AVAILABLE(macos(26.0)) metal4_table(MullionMetal4Encoder *state, unsigned st
 }
 
 static void
-API_AVAILABLE(macos(26.0)) metal4_buffer(
+API_AVAILABLE(macos(26.0), ios(26.0)) metal4_buffer(
     MullionMetal4Encoder *state, unsigned stage, obj_handle_t buffer, uint64_t offset, unsigned index
 ) {
   MTLGPUAddress base = buffer ? metal4_address(state->owner, buffer) : 0;
@@ -622,13 +622,13 @@ API_AVAILABLE(macos(26.0)) metal4_buffer(
 
 // moves the buffer the encoder has at `index`: binding it set the stage's table and marked the index to be cleared
 static void
-API_AVAILABLE(macos(26.0)) metal4_offset(MullionMetal4Encoder *state, unsigned stage, uint64_t offset, unsigned index) {
+API_AVAILABLE(macos(26.0), ios(26.0)) metal4_offset(MullionMetal4Encoder *state, unsigned stage, uint64_t offset, unsigned index) {
   MTLGPUAddress base = state->bases[stage * state->owner->bindings.buffers + index];
   [state->owner->tables[stage] setAddress:base ? base + offset : 0 atIndex:index];
 }
 
 static void
-API_AVAILABLE(macos(26.0)) metal4_bytes(
+API_AVAILABLE(macos(26.0), ios(26.0)) metal4_bytes(
     MullionMetal4Encoder *state, unsigned stage, const void *bytes, uint64_t length, unsigned index
 ) {
   // a command buffer's bytes share buffers it keeps until it completes, each twice the last, at offsets that suit
@@ -654,7 +654,7 @@ API_AVAILABLE(macos(26.0)) metal4_bytes(
 }
 
 static void
-API_AVAILABLE(macos(26.0)) metal4_texture(
+API_AVAILABLE(macos(26.0), ios(26.0)) metal4_texture(
     MullionMetal4Encoder *state, unsigned stage, obj_handle_t texture, unsigned index
 ) {
   metal4_resident(state->owner, (id<MTLTexture>)texture);
@@ -667,7 +667,7 @@ metal4_new(
     obj_handle_t queue, obj_handle_t fence, obj_handle_t event, uint64_t value,
     struct WMTMetal4BindingLayout bindings, dispatch_group_t group
 ) {
-  if (@available(macOS 26.0, *)) {
+  if (@available(macOS 26.0, iOS 26.0, *)) {
     MullionMetal4Buffer *state = [[MullionMetal4Buffer alloc] init];
     if (!state)
       return 0;
@@ -794,7 +794,7 @@ empty_kernel(id<MTLDevice> device, NSError **error) {
 // reads what a precise one does, which would split the encoder at some 16 us of the GPU's time
 // (lanes/2026-12-25-order-and-submit/notes/m4cost)
 static void
-API_AVAILABLE(macos(26.0)) metal4_stamp_compute_end(MullionMetal4Encoder *state) {
+API_AVAILABLE(macos(26.0), ios(26.0)) metal4_stamp_compute_end(MullionMetal4Encoder *state) {
   id<MTL4ComputeCommandEncoder> encoder = (id<MTL4ComputeCommandEncoder>)state->encoder;
   NSError *error = nil;
   id<MTLComputePipelineState> pipeline = empty_kernel(state->owner->device, &error);
@@ -813,7 +813,7 @@ API_AVAILABLE(macos(26.0)) metal4_stamp_compute_end(MullionMetal4Encoder *state)
 }
 
 static void
-API_AVAILABLE(macos(26.0)) metal4_begin_samples(
+API_AVAILABLE(macos(26.0), ios(26.0)) metal4_begin_samples(
     MullionMetal4Encoder *state, const struct WMTSampleBufferAttachmentInfo *sample
 ) {
   state->samples = (struct WMTSampleBufferAttachmentInfo){0};
@@ -848,7 +848,7 @@ unix_MTL4CommandBuffer_encoder(
     obj_handle_t buffer, enum WMTMetal4Stream kind, const struct WMTRenderPassInfo *render,
     struct WMTSampleBufferAttachmentInfo *samples
 ) {
-  if (@available(macOS 26.0, *)) {
+  if (@available(macOS 26.0, iOS 26.0, *)) {
     MullionMetal4Buffer *owner = (MullionMetal4Buffer *)buffer;
     // a barrier against the queue's earlier work takes an encoder of its own: the open compute encoder ends first.
     // when that encoder began with one and is all the work since, the barrier is inside it, against its own work
@@ -958,7 +958,7 @@ unix_MTL4CommandBuffer_encoder(
 
 void
 unix_MTL4CommandBuffer_orderAliases(obj_handle_t buffer_handle, bool inside) {
-  if (@available(macOS 26.0, *)) {
+  if (@available(macOS 26.0, iOS 26.0, *)) {
     MullionMetal4Buffer *buffer = (MullionMetal4Buffer *)buffer_handle;
     buffer->order_aliases = true;
     buffer->aliases_inside = inside;
@@ -967,7 +967,7 @@ unix_MTL4CommandBuffer_orderAliases(obj_handle_t buffer_handle, bool inside) {
 
 void
 unix_MTL4CommandEncoder_endEncoding(obj_handle_t encoder_handle, bool segment) {
-  if (@available(macOS 26.0, *)) {
+  if (@available(macOS 26.0, iOS 26.0, *)) {
     MullionMetal4Encoder *state = (MullionMetal4Encoder *)encoder_handle;
     if (!state)
       return;
@@ -1001,7 +1001,7 @@ unix_MTL4CommandEncoder_endEncoding(obj_handle_t encoder_handle, bool segment) {
 
 static bool
 metal4_commit(obj_handle_t buffer, obj_handle_t heaps) {
-  if (@available(macOS 26.0, *)) {
+  if (@available(macOS 26.0, iOS 26.0, *)) {
     MullionMetal4Buffer *state = (MullionMetal4Buffer *)buffer;
     // a buffer that failed to begin is never ended (MTL4CommandBuffer: begin before end), but any compute encoder
     // that was already opened on it before an error occurred must still be closed before release
@@ -1060,7 +1060,7 @@ metal4_commit(obj_handle_t buffer, obj_handle_t heaps) {
 
 struct WMTMetal4Segment
 unix_MTL4CommandBuffer_commitSegment(obj_handle_t buffer) {
-  if (@available(macOS 26.0, *)) {
+  if (@available(macOS 26.0, iOS 26.0, *)) {
     MullionMetal4Buffer *state = (MullionMetal4Buffer *)buffer;
     bool committed = metal4_commit(buffer, 0);
     @autoreleasepool {
@@ -1081,7 +1081,7 @@ unix_MTL4CommandBuffer_commit(obj_handle_t buffer, obj_handle_t tiles) {
 
 void
 unix_MTL4CommandBuffer_commitAndSignal(obj_handle_t buffer) {
-  if (@available(macOS 26.0, *)) {
+  if (@available(macOS 26.0, iOS 26.0, *)) {
     metal4_commit(buffer, 0);
     MullionMetal4Buffer *state = (MullionMetal4Buffer *)buffer;
     [state->queue signalEvent:state->event value:state->value];
@@ -1091,7 +1091,7 @@ unix_MTL4CommandBuffer_commitAndSignal(obj_handle_t buffer) {
 struct WMTMetal4Feedback
 unix_MTL4CommandBuffer_feedback(obj_handle_t buffer) {
   struct WMTMetal4Feedback ret = {0};
-  if (@available(macOS 26.0, *)) {
+  if (@available(macOS 26.0, iOS 26.0, *)) {
     MullionMetal4Buffer *state = (MullionMetal4Buffer *)buffer;
     if (state)
       @synchronized(state) {
@@ -1104,7 +1104,7 @@ unix_MTL4CommandBuffer_feedback(obj_handle_t buffer) {
 // copy and compute queues may never present. only completed buffers have put parts in these lists.
 void
 unix_MTL4CommandQueue_agePools(obj_handle_t queue_handle, bool drain) {
-  if (@available(macOS 26.0, *)) {
+  if (@available(macOS 26.0, iOS 26.0, *)) {
     id queue = (id)queue_handle;
     MullionMetal4Parts *expired, *rest = nil;
     @synchronized(queue) {
@@ -1123,7 +1123,7 @@ unix_MTL4CommandQueue_agePools(obj_handle_t queue_handle, bool drain) {
 struct WMTMetal4QueueFeedback
 unix_MTL4CommandQueue_feedback(obj_handle_t queue) {
   struct WMTMetal4QueueFeedback ret = {0};
-  if (@available(macOS 26.0, *))
+  if (@available(macOS 26.0, iOS 26.0, *))
     if (queue)
       @synchronized((id)queue) {
         MullionMetal4QueueState *owner = objc_getAssociatedObject((id)queue, &metal4_queue_key);
@@ -1135,7 +1135,7 @@ unix_MTL4CommandQueue_feedback(obj_handle_t queue) {
 
 void
 unix_MTL4CommandBuffer_waitUntilCompleted(obj_handle_t buffer) {
-  if (@available(macOS 26.0, *)) {
+  if (@available(macOS 26.0, iOS 26.0, *)) {
     MullionMetal4Buffer *state = (MullionMetal4Buffer *)buffer;
     dispatch_group_wait(state->feedback_ready, DISPATCH_TIME_FOREVER);
   }
@@ -1143,7 +1143,7 @@ unix_MTL4CommandBuffer_waitUntilCompleted(obj_handle_t buffer) {
 
 void
 unix_MTL4CommandBuffer_waitForGPU(obj_handle_t buffer) {
-  if (@available(macOS 26.0, *)) {
+  if (@available(macOS 26.0, iOS 26.0, *)) {
     MullionMetal4Buffer *state = (MullionMetal4Buffer *)buffer;
     for (;;) {
       @synchronized(state) {
@@ -1164,7 +1164,7 @@ unix_MTL4CommandBuffer_waitForGPU(obj_handle_t buffer) {
 
 obj_handle_t
 unix_MTL4CounterHeap_new(obj_handle_t device, uint64_t count) {
-  if (@available(macOS 26.0, *)) {
+  if (@available(macOS 26.0, iOS 26.0, *)) {
     _Static_assert(sizeof(MTL4TimestampHeapEntry) == sizeof(uint64_t), "timestamp query layout");
     MTL4CounterHeapDescriptor *desc = [[MTL4CounterHeapDescriptor alloc] init];
     desc.type = MTL4CounterHeapTypeTimestamp;
@@ -1180,14 +1180,14 @@ unix_MTL4CounterHeap_new(obj_handle_t device, uint64_t count) {
 
 uint64_t
 unix_MTLDevice_queryTimestampFrequency(obj_handle_t device) {
-  if (@available(macOS 26.0, *))
+  if (@available(macOS 26.0, iOS 26.0, *))
     return [(id<MTLDevice>)device queryTimestampFrequency];
   return 0;
 }
 
 void
 unix_MTL4CommandBuffer_waitForEvent(obj_handle_t buffer, obj_handle_t event, uint64_t value) {
-  if (@available(macOS 26.0, *)) {
+  if (@available(macOS 26.0, iOS 26.0, *)) {
     MullionMetal4Buffer *state = (MullionMetal4Buffer *)buffer;
     [state->wait_event release];
     state->wait_event = [(id<MTLEvent>)event retain];
@@ -1197,7 +1197,7 @@ unix_MTL4CommandBuffer_waitForEvent(obj_handle_t buffer, obj_handle_t event, uin
 
 void
 unix_MTL4CommandBuffer_present(obj_handle_t buffer, obj_handle_t drawable, double after) {
-  if (@available(macOS 26.0, *)) {
+  if (@available(macOS 26.0, iOS 26.0, *)) {
     MullionMetal4Buffer *state = (MullionMetal4Buffer *)buffer;
     state->drawable = [(id<MTLDrawable>)drawable retain];
     state->after = after;
@@ -1208,7 +1208,7 @@ unix_MTL4CommandBuffer_present(obj_handle_t buffer, obj_handle_t drawable, doubl
  * buffer's fence), and the textures are made resident in the buffer's residency set */
 id
 scaling_commands(obj_handle_t cmdbuf, bool metal4, const obj_handle_t *textures, unsigned count) {
-  if (@available(macOS 26.0, *)) {
+  if (@available(macOS 26.0, iOS 26.0, *)) {
     if (metal4) {
       MullionMetal4Buffer *state = (MullionMetal4Buffer *)cmdbuf;
       [state closeCompute];
@@ -1223,7 +1223,7 @@ scaling_commands(obj_handle_t cmdbuf, bool metal4, const obj_handle_t *textures,
 
 
 static MTL4AccelerationStructureDescriptor *
-API_AVAILABLE(macos(26.0)) metal4_structure_descriptor(
+API_AVAILABLE(macos(26.0), ios(26.0)) metal4_structure_descriptor(
     MullionMetal4Buffer *state, const struct WMTAccelerationStructureInfo *info
 ) {
   if (info->instances) {
@@ -1314,7 +1314,7 @@ metal_origin(struct WMTOrigin origin) {
 }
 
 static inline unsigned
-API_AVAILABLE(macos(26.0)) metal4_render_table(MullionMetal4Encoder *state, enum WMTRenderStages stage) {
+API_AVAILABLE(macos(26.0), ios(26.0)) metal4_render_table(MullionMetal4Encoder *state, enum WMTRenderStages stage) {
   return stage == WMTRenderStageVertex   ? state->owner->vertex_table
          : stage == WMTRenderStageObject ? Metal4ObjectBinding
          : stage == WMTRenderStageMesh   ? Metal4MeshBinding
@@ -1632,7 +1632,7 @@ read_render_commands(
     }
     case WMTRenderCommandSetDepthTestBounds: {
       const struct wmtcmd_render_setdepthtestbounds *body = (const void *)next;
-      if (@available(macOS 26.0, *))
+      if (@available(macOS 26.0, iOS 26.0, *))
         [encoder setDepthTestMinBound:body->min maxBound:body->max];
       break;
     }
@@ -1941,7 +1941,7 @@ read_render_commands(
 // MTL4ComputeCommandEncoder has no stage-in region; MTLIndirectComputeCommand retains this API. the parts of
 // a command buffer take the commands of indirect command buffers it keeps, each twice the last
 static void
-API_AVAILABLE(macos(26.0)) metal4_dispatch_part(MullionMetal4Encoder *state, MTLRegion region, MTLSize group) {
+API_AVAILABLE(macos(26.0), ios(26.0)) metal4_dispatch_part(MullionMetal4Encoder *state, MTLRegion region, MTLSize group) {
   MullionMetal4Buffer *owner = state->owner;
   if (!owner->parts || owner->parts_used == owner->parts.size) {
     MTLIndirectCommandBufferDescriptor *desc = [[[MTLIndirectCommandBufferDescriptor alloc] init] autorelease];
@@ -2426,7 +2426,7 @@ unix_MTL4CommandBuffer_encodeRenderPass(
     obj_handle_t buffer, const struct WMTRenderPassInfo *render, struct WMTSampleBufferAttachmentInfo *samples,
     const struct wmtcmd_render_nop *commands, obj_handle_t update
 ) {
-  if (@available(macOS 26.0, *)) {
+  if (@available(macOS 26.0, iOS 26.0, *)) {
     MullionMetal4Encoder *state = (MullionMetal4Encoder *)unix_MTL4CommandBuffer_encoder(
         buffer, WMTMetal4Render, render, samples
     );
