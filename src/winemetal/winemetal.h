@@ -79,14 +79,23 @@ enum WMTResourceOptions : uint64_t {
   WMTResourceCPUCacheModeDefaultCache = 0,
   WMTResourceCPUCacheModeWriteCombined = 1,
   WMTResourceStorageModeShared = 0,
+#ifdef MULLION_IOS
+  WMTResourceStorageModeManaged = 0, // iOS has no memory with a copy for the CPU and one for the GPU: it is shared
+#else
   WMTResourceStorageModeManaged = 16,
+#endif
   WMTResourceStorageModePrivate = 32,
   WMTResourceStorageModeMemoryless = 48,
   WMTResourceHazardTrackingModeDefault = 0,
   WMTResourceHazardTrackingModeUntracked = 256,
   WMTResourceHazardTrackingModeTracked = 512,
   WMTResourceOptionCPUCacheModeDefault = 0,
+#ifdef MULLION_IOS
+  // a program's stores in x86's order are single ones there, which memory that isn't cached would pass on one by one
+  WMTResourceOptionCPUCacheModeWriteCombined = 0,
+#else
   WMTResourceOptionCPUCacheModeWriteCombined = 1,
+#endif
 };
 
 struct __attribute__((aligned(8))) WMTMemoryPointer {

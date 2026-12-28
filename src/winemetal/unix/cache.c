@@ -709,8 +709,14 @@ unix_WMTRemoveOtherVersions(const char *stem_str, const char *kept_str) {
 
 #ifndef MULLION_NO_PRIVATE_API
 
-extern void MTLSetShaderCachePath(NSString* path);
-extern NSString* MTLGetShaderCachePath();
+#ifdef MULLION_IOS
+// not every iOS has them
+#define MAYBE_THERE __attribute__((weak_import))
+#else
+#define MAYBE_THERE
+#endif
+extern void MTLSetShaderCachePath(NSString* path) MAYBE_THERE;
+extern NSString* MTLGetShaderCachePath() MAYBE_THERE;
 
 // Metal keeps a working folder ("gpuarchiver-" and six digits) in its cache folder for every binary archive that is
 // added to, and leaves it there when the archive and its process are gone (macOS 27.3, 1.6 MB each). every process
@@ -839,6 +845,10 @@ limit_cache_folders(NSString *cache) {
 
 bool
 unix_WMTSetMetalShaderCachePath(const char *path_str) {
+#ifdef MULLION_IOS
+  if (!MTLSetShaderCachePath || !MTLGetShaderCachePath)
+    return false;
+#endif
   NSString *path = [[NSString alloc] initWithCString:path_str encoding:NSUTF8StringEncoding];
   NSString *resolved_path = resolve_cache_dir(path, false);
   MTLSetShaderCachePath(resolved_path);

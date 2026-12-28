@@ -50,7 +50,13 @@ GetVersionDescriptionText(uint32_t ApiVersion, uint32_t FeatureLevel) {
 
 WMTMetalVersion
 ShaderMetalVersion(WMT::Device device) {
-  int asked = Config::getInstance().getOption<int>("mullion.shaderMetalVersion", Config::getInstance().getOption<int>("dxmt.shaderMetalVersion", 0));
+#ifdef MULLION_IOS
+  // Metal 3.2's libraries, as they are made for macOS, load on iOS. those of Metal 4 have not been tried there
+  constexpr int by_default = WMTMetal320;
+#else
+  constexpr int by_default = 0;
+#endif
+  int asked = Config::getInstance().getOption<int>("mullion.shaderMetalVersion", Config::getInstance().getOption<int>("dxmt.shaderMetalVersion", by_default));
   auto version = asked == WMTMetal310 || asked == WMTMetal320 || asked == WMTMetal400 ? WMTMetalVersion(asked)
                                                                                       : WMTMetalVersionMax;
   uint64_t macos_major_version = 0;
