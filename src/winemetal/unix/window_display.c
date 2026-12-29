@@ -5,6 +5,13 @@
 #include <simd/simd.h>
 #import <Cocoa/Cocoa.h>
 #import <ColorSync/ColorSync.h>
+
+#ifdef MULLION_IOS
+// the driver is linked into the same library, which the app may have loaded with its names kept to itself
+#define DRIVER_SYMBOLS RTLD_SELF
+#else
+#define DRIVER_SYMBOLS RTLD_DEFAULT
+#endif
 #import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
 #include "objc/objc-runtime.h"
@@ -240,11 +247,13 @@ static void MullionUpdateOcclusion(MullionMetalHost *host, NSWindow *window);
 
 // winemac.drv can move its view to a different window without moving either window between screens
 - (void)followDriverView {
+#ifndef MULLION_IOS // the driver's "view" is the layer itself there
   NSView *nsview = (NSView *)macdrv_metal;
   dispatch_async(dispatch_get_main_queue(), ^{
     if (!WMTOcclusionStateIsReleased(&self->occlusion))
       [self observeWindow:nsview.window];
   });
+#endif
 }
 
 - (void)dealloc {
@@ -319,16 +328,16 @@ unix_CreateMetalViewFromHWND(
   macdrv_metal_layer (*pfn_macdrv_view_get_metal_layer)(macdrv_metal_view v) = NULL;
 
   struct macdrv_functions_t *macdrv_functions;
-  if ((macdrv_functions = dlsym(RTLD_DEFAULT, "macdrv_functions"))) {
+  if ((macdrv_functions = dlsym(DRIVER_SYMBOLS, "macdrv_functions"))) {
     pfn_get_win_data = macdrv_functions->get_win_data;
     pfn_release_win_data = macdrv_functions->release_win_data;
     pfn_macdrv_view_create_metal_view = macdrv_functions->macdrv_view_create_metal_view;
     pfn_macdrv_view_get_metal_layer = macdrv_functions->macdrv_view_get_metal_layer;
   } else {
-    pfn_get_win_data = dlsym(RTLD_DEFAULT, "get_win_data");
-    pfn_release_win_data = dlsym(RTLD_DEFAULT, "release_win_data");
-    pfn_macdrv_view_create_metal_view = dlsym(RTLD_DEFAULT, "macdrv_view_create_metal_view");
-    pfn_macdrv_view_get_metal_layer = dlsym(RTLD_DEFAULT, "macdrv_view_get_metal_layer");
+    pfn_get_win_data = dlsym(DRIVER_SYMBOLS, "get_win_data");
+    pfn_release_win_data = dlsym(DRIVER_SYMBOLS, "release_win_data");
+    pfn_macdrv_view_create_metal_view = dlsym(DRIVER_SYMBOLS, "macdrv_view_create_metal_view");
+    pfn_macdrv_view_get_metal_layer = dlsym(DRIVER_SYMBOLS, "macdrv_view_get_metal_layer");
   }
 
   obj_handle_t ret = NULL_OBJECT_HANDLE;
@@ -406,10 +415,10 @@ unix_ReleaseMetalView(obj_handle_t view) {
   void (*pfn_macdrv_view_release_metal_view)(macdrv_metal_view v) = NULL;
 
   struct macdrv_functions_t *macdrv_functions;
-  if ((macdrv_functions = dlsym(RTLD_DEFAULT, "macdrv_functions"))) {
+  if ((macdrv_functions = dlsym(DRIVER_SYMBOLS, "macdrv_functions"))) {
     pfn_macdrv_view_release_metal_view = macdrv_functions->macdrv_view_release_metal_view;
   } else {
-    pfn_macdrv_view_release_metal_view = dlsym(RTLD_DEFAULT, "macdrv_view_release_metal_view");
+    pfn_macdrv_view_release_metal_view = dlsym(DRIVER_SYMBOLS, "macdrv_view_release_metal_view");
   }
 
   if ([(id)view isKindOfClass:[MullionMetalHost class]]) {

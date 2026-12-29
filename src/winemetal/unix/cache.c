@@ -105,9 +105,15 @@ resolve_cache_dir(NSString *path, bool path_is_file) {
     const char *root = cache_root();
     if (!root) {
       size_t len = confstr(_CS_DARWIN_USER_CACHE_DIR, buf, sizeof(buf));
-      if (!len || len > sizeof(buf))
+      if (len && len <= sizeof(buf))
+        root = buf;
+#ifdef MULLION_IOS
+      // confstr knows no such folder there
+      else
+        root = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject.fileSystemRepresentation;
+#endif
+      if (!root)
         return nil;
-      root = buf;
     }
     NSString *base = [NSString stringWithUTF8String:root];
     path = [base stringByAppendingPathComponent:path];
