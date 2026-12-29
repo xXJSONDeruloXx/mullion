@@ -740,6 +740,7 @@ public:
 
   InternalCommandLibrary &lib;
   RGB32Copy<ArgumentEncodingContext> rgb32_copy_cmd{*this};
+  BlockDecoder<ArgumentEncodingContext> block_decoder_cmd{*this};
   EmulatedCommandContext emulated_cmd;
   ClearRTV<ArgumentEncodingContext> clear_rt_cmd;
   DepthStencilBlitContext blit_depth_stencil_cmd;

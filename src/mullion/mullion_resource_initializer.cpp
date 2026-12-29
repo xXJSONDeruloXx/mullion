@@ -155,11 +155,11 @@ ResourceInitializer::initWithZero(
 uint64_t
 ResourceInitializer::initWithData(
     const Texture *texture, TextureAllocation *allocation, uint32_t slice, uint32_t level, const void *data,
-    size_t row_pitch, size_t depth_pitch, uint32_t format_flags
+    size_t row_pitch, size_t depth_pitch, const MTL_DXGI_FORMAT_DESC &format
 ) {
   if (texture->pixelFormat() == WMTPixelFormatDepth32Float_Stencil8)
     return initDepthStencilWithData(
-        texture, allocation, slice, level, data, row_pitch, (format_flags & MTL_DXGI_FORMAT_EMULATED_D24)
+        texture, allocation, slice, level, data, row_pitch, (format.Flag & MTL_DXGI_FORMAT_EMULATED_D24)
     );
 
   const PackedLevel packed(*texture, level);
@@ -181,7 +181,12 @@ ResourceInitializer::initWithData(
     for (size_t image = 0; image < packed.size.depth; image++) {
       auto *dst = upload + image * packed.bytes_per_image;
       auto *src = static_cast<const uint8_t *>(data) + image * src_image;
-      if (format_flags & MTL_DXGI_FORMAT_EMULATED_RGB32) {
+      if (format.Flag & MTL_DXGI_FORMAT_EMULATED_BC) {
+        DecodeBlocks(
+            MTLGetBlockCodec(format), src, dst,
+            {src_row, 0, packed.bytes_per_row, 0, uint32_t(packed.size.width), uint32_t(packed.size.height)}, 1
+        );
+      } else if (format.Flag & MTL_DXGI_FORMAT_EMULATED_RGB32) {
         for (size_t row = 0; row < packed.rows; row++)
           CopyRGB32(dst + row * packed.bytes_per_row, src + row * src_row, packed.size.width, true);
       } else {

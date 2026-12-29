@@ -155,7 +155,7 @@ CreateDynamicTexture(
         auto &data = pInitialData[sub.SubresourceId];
         pDevice->GetMullionDevice().queue().initializer.initWithData(
             texture->chroma.ptr(), texture->chroma->current(), sub.ArraySlice, sub.MipLevel,
-            ptr_add(data.pSysMem, std::uintptr_t(data.SysMemPitch) * texture->height()), data.SysMemPitch, 0, 0
+            ptr_add(data.pSysMem, std::uintptr_t(data.SysMemPitch) * texture->height()), data.SysMemPitch, 0, {}
         );
       }
   }
@@ -164,7 +164,7 @@ CreateDynamicTexture(
       auto &data = pInitialData[sub.SubresourceId];
       pDevice->GetMullionDevice().queue().initializer.initWithData(
           texture.ptr(), default_allocation.ptr(), sub.ArraySlice, sub.MipLevel, data.pSysMem, data.SysMemPitch,
-          data.SysMemSlicePitch, format.Flag
+          data.SysMemSlicePitch, format
       );
     }
   texture->rename(std::move(default_allocation));

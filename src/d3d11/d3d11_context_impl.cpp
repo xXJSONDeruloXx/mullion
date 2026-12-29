@@ -4238,6 +4238,10 @@ public:
         });
         promote_flush = true;
       } else if (auto src = GetTexture(cmd.pSrc, cmd.Plane)) {
+        if (cmd.SrcFormat.Flag & MTL_DXGI_FORMAT_EMULATED_BC) {
+          WARN("CopyTexture: a decoded texture of format ", cmd.Src.Format, " has no blocks to copy");
+          return;
+        }
         if (cmd.DstFormat.Flag & MTL_DXGI_FORMAT_EMULATED_LINEAR_DEPTH_STENCIL) {
           InvalidateCurrentPass(true);
           UseWrappedSubresource(cmd.pSrc, cmd.SrcSubresource, false);
@@ -4303,7 +4307,7 @@ public:
         }
         // copy from staging to default: before the open render pass when no draw of it has used the destination and
         // the staging texture was not mapped for writing since it began (HoistedCopy)
-        auto hoisted = cmd.DstFormat.Flag & MTL_DXGI_FORMAT_EMULATED_RGB32
+        auto hoisted = cmd.DstFormat.Flag & (MTL_DXGI_FORMAT_EMULATED_RGB32 | MTL_DXGI_FORMAT_EMULATED_BC)
                            ? nullptr
                            : HoistedCopy(GetResourceCommon(cmd.pDst), GetResourceCommon(cmd.pSrc));
         if (!hoisted)
@@ -4327,34 +4331,62 @@ public:
             enc.access(src_->buffer(), 0, src_->length, ResourceAccess::Read);
             dst = enc.access(dst_, cmd.Dst.MipLevel, cmd.Dst.ArraySlice, ResourceAccess::Write);
           }
-          RecordCopy(enc, BufferTexels{buffer, buffer_offset, row_pitch, image_pitch}, cmd.destination(dst), cmd.DstSize);
+          BufferTexels texels{buffer, buffer_offset, row_pitch, image_pitch};
+          if (cmd.DstFormat.Flag & MTL_DXGI_FORMAT_EMULATED_BC) {
+            texels = DecodedBlocks(enc, cmd.DstFormat, texels, cmd.DstSize);
+            enc.access(src_->buffer(), 0, src_->length, ResourceAccess::Read);
+            dst = enc.access(dst_, cmd.Dst.MipLevel, cmd.Dst.ArraySlice, ResourceAccess::Write);
+          }
+          RecordCopy(enc, texels, cmd.destination(dst), cmd.DstSize);
         };
         EmitCopy(hoisted, std::move(copy_op));
       } else if (auto src = GetTexture(cmd.pSrc, cmd.Plane)) {
+        const bool src_decoded = cmd.SrcFormat.Flag & MTL_DXGI_FORMAT_EMULATED_BC,
+                   decodes = (cmd.DstFormat.Flag & MTL_DXGI_FORMAT_EMULATED_BC) && !src_decoded;
+        if (src_decoded && !(cmd.DstFormat.Flag & MTL_DXGI_FORMAT_EMULATED_BC)) {
+          WARN("CopyTexture: a decoded texture of format ", cmd.Src.Format, " has no blocks to copy");
+          return;
+        }
+        // decoded texels are copied where both levels have them, not in blocks
+        if (src_decoded)
+          cmd.SrcSize = cmd.DstSize = {std::min(cmd.SrcSize.width, cmd.DstSize.width),
+                                       std::min(cmd.SrcSize.height, cmd.DstSize.height), cmd.SrcSize.depth};
         // on-device copy: before the open render pass where it can (HoistedCopy)
-        auto hoisted = HoistedCopy(GetResourceCommon(cmd.pDst), GetResourceCommon(cmd.pSrc));
+        auto hoisted = decodes ? nullptr : HoistedCopy(GetResourceCommon(cmd.pDst), GetResourceCommon(cmd.pSrc));
         if (!hoisted)
           SwitchToBlitEncoder(CommandBufferState::BlitEncoderActive);
         UseWrappedSubresource(cmd.pSrc, cmd.SrcSubresource, false);
         UseWrappedSubresource(cmd.pDst, cmd.DstSubresource, true);
         auto copy_op = [dst_ = std::move(dst), src_ = std::move(src), cmd = std::move(cmd),
-                overlap](ArgumentEncodingContext &enc) {
+                overlap, src_decoded, decodes](ArgumentEncodingContext &enc) {
           auto src_format = src_->pixelFormat();
           auto dst_format = dst_->pixelFormat();
           auto src = enc.access(src_, cmd.Src.MipLevel, cmd.Src.ArraySlice, ResourceAccess::Read);
           auto dst = enc.access(dst_, cmd.Dst.MipLevel, cmd.Dst.ArraySlice, ResourceAccess::Write);
-          if (Forget_sRGB(dst_format) != Forget_sRGB(src_format) || overlap || cmd.SrcSize.width != cmd.DstSize.width ||
+          if (decodes || Forget_sRGB(dst_format) != Forget_sRGB(src_format) || overlap || cmd.SrcSize.width != cmd.DstSize.width ||
               cmd.SrcSize.height != cmd.DstSize.height) {
             // overlapping copies read a pre-copy image (D3D11.3 5.6.2.1); Metal blits may overwrite it, and take one
             // size for both ends, which a block between a mip smaller than it and a larger one has not
             size_t bytes_per_row, bytes_per_image;
-            if (cmd.SrcFormat.Flag & MTL_DXGI_FORMAT_BC) {
+            if (src_decoded) {
+              bytes_per_row = cmd.SrcSize.width * MTLGetTexelSize(src_format);
+              bytes_per_image = bytes_per_row * cmd.SrcSize.height;
+            } else if (cmd.SrcFormat.Flag & MTL_DXGI_FORMAT_BC) {
               bytes_per_row = (align(cmd.SrcSize.width, 4u) >> 2) * cmd.SrcFormat.BytesPerTexel;
               bytes_per_image = bytes_per_row * (align(cmd.SrcSize.height, 4u) >> 2);
             } else {
               bytes_per_row = cmd.SrcSize.width * ((cmd.SrcFormat.Flag & MTL_DXGI_FORMAT_EMULATED_RGB32)
                                                          ? MTLGetTexelSize(src_format) : cmd.SrcFormat.BytesPerTexel);
               bytes_per_image = bytes_per_row * cmd.SrcSize.height;
+            }
+            if (decodes) {
+              auto [buffer, offset] = enc.allocateTempBuffer(bytes_per_image * cmd.SrcSize.depth, 256);
+              BufferTexels blocks{buffer, offset, bytes_per_row, bytes_per_image};
+              RecordCopy(enc, cmd.source(src), blocks, cmd.SrcSize);
+              auto texels = DecodedBlocks(enc, cmd.DstFormat, blocks, cmd.DstSize);
+              dst = enc.access(dst_, cmd.Dst.MipLevel, cmd.Dst.ArraySlice, ResourceAccess::Write);
+              RecordCopy(enc, texels, cmd.destination(dst), cmd.DstSize);
+              return;
             }
             CopyThroughBuffer(enc, cmd, src, dst, bytes_per_row, bytes_per_image);
             return;
@@ -4373,6 +4405,19 @@ public:
     }
   }
 
+  // the texels of a compressed format's blocks, `size` of them, in a buffer
+  static BufferTexels
+  DecodedBlocks(ArgumentEncodingContext &enc, const MTL_DXGI_FORMAT_DESC &format, const BufferTexels &blocks, WMTSize size) {
+    const auto codec = MTLGetBlockCodec(format);
+    const uint64_t row = size.width * BlockTexelBytes(codec), image = row * size.height;
+    auto [buffer, offset] = enc.allocateTempBuffer(image * size.depth, 256);
+    enc.block_decoder_cmd.runAlone(
+        codec, WMT::Buffer{blocks.buffer}, blocks.offset, buffer, offset,
+        {blocks.bytes_per_row, blocks.bytes_per_image, row, image, uint32_t(size.width), uint32_t(size.height)}, size.depth
+    );
+    return {buffer, offset, row, image};
+  }
+
   // copies the source region into a buffer of rows of `bytes_per_row` and images of `bytes_per_image`, then the buffer
   // to the destination: a copy between formats Metal does not blit between, or within one region
   static void
@@ -4386,7 +4431,7 @@ public:
     RecordCopy(enc, texels, cmd.destination(dst), cmd.DstSize);
   }
 
-  // copies rows of `src` into the update's region of `dst`; an emulated RGB32 format's through a conversion to the
+  // copies rows of `src` into the update's region of `dst`; an emulated format's through a conversion to the
   // texture's texels first, after which `again` marks the source's use in the next encoder
   template <typename Again>
   static void
@@ -4406,8 +4451,14 @@ public:
       texture = enc.access(dst, cmd.Dst.MipLevel, cmd.Dst.ArraySlice, ResourceAccess::Write);
       src = upload, src_offset = upload_offset, row_pitch = texel_row, image_pitch = texel_image;
     }
+    BufferTexels texels{src, src_offset, row_pitch, image_pitch};
+    if (cmd.DstFormat.Flag & MTL_DXGI_FORMAT_EMULATED_BC) {
+      texels = DecodedBlocks(enc, cmd.DstFormat, texels, cmd.DstSize);
+      again();
+      texture = enc.access(dst, cmd.Dst.MipLevel, cmd.Dst.ArraySlice, ResourceAccess::Write);
+    }
     RecordCopy(
-        enc, BufferTexels{src, src_offset, row_pitch, image_pitch},
+        enc, texels,
         TexturePlace{texture, cmd.Dst.MipLevel, cmd.Dst.ArraySlice, cmd.DstOrigin}, cmd.DstSize
     );
   }
@@ -4717,16 +4768,19 @@ public:
 
     auto dst = GetTexture(cmd.pDst, cmd.Plane);
     PrepareTextureUse(std::span(&dst, 1));
+    const bool converts = cmd.DstFormat.Flag & (MTL_DXGI_FORMAT_EMULATED_RGB32 | MTL_DXGI_FORMAT_EMULATED_BC);
     if (immediate && !pass_prelude_ && !CopyFlags && dst && dst->storage == Texture::Storage::PrivateSampled &&
+        !(cmd.DstFormat.Flag & MTL_DXGI_FORMAT_EMULATED_BC) &&
         cmd.DstSize.width < cmd.Dst.Width && GetResourceCommon(cmd.pDst)->hasUniqueStorage())
       return UploadRectangle(std::move(dst), cmd, pSrcData, SrcRowPitch);
     auto staging_dst = GetStagingResource(cmd.pDst, cmd.DstSubresource);
     if (dst || staging_dst) {
-      auto hoisted = staging_dst || (cmd.DstFormat.Flag & MTL_DXGI_FORMAT_EMULATED_RGB32)
+      auto hoisted = staging_dst || converts
                          ? nullptr
                          : HoistedUpdate(GetResourceCommon(cmd.pDst));
       // a snapshot costs less than reloading a render pass's targets, which a compute pass has none of
       if (!hoisted && pass_prelude_ && !ComputePassOpen() && dst && !CopyFlags &&
+          !(cmd.DstFormat.Flag & MTL_DXGI_FORMAT_EMULATED_BC) &&
           SnapshotUpdate(dst, cmd, pSrcData, SrcRowPitch))
         return;
       auto bytes_per_depth_slice = cmd.SliceBytes();
@@ -4786,8 +4840,9 @@ public:
     if (auto dst = GetTexture(cmd.pDst, cmd.Plane)) {
       // a staging texture's rows, which no draw of the pass can have used, into a texture none has either: before
       // the pass (pass_prelude_), as an upload from the application's memory goes
-      auto hoisted = cmd.DstFormat.Flag & MTL_DXGI_FORMAT_EMULATED_RGB32 ? nullptr
-                                                                          : HoistedUpdate(GetResourceCommon(cmd.pDst));
+      auto hoisted = cmd.DstFormat.Flag & (MTL_DXGI_FORMAT_EMULATED_RGB32 | MTL_DXGI_FORMAT_EMULATED_BC)
+                         ? nullptr
+                         : HoistedUpdate(GetResourceCommon(cmd.pDst));
       if (!hoisted)
         SwitchToBlitEncoder(CommandBufferState::UpdateBlitEncoderActive);
       UseWrappedSubresource(cmd.pDst, cmd.DstSubresource, true);
