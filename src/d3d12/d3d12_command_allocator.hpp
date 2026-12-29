@@ -266,6 +266,15 @@ private:
 
   WMT::Reference<WMT::ComputePipelineState> d24_copy_pso_[2], copy_words_pso_;
   RGB32Copy<MTLD3D12CommandAllocatorImpl, WMTComputeCommandSetScratch> rgb32_copy_{*this};
+  BlockDecoder<MTLD3D12CommandAllocatorImpl, WMTComputeCommandSetScratch> block_decoder_{*this};
+  // the last pair of passes that decode blocks into scratch memory and copy it to textures: later ones join it while
+  // nothing else came after. the next pair writes the memory again, as it waits for the passes before it
+  struct {
+    EncoderData *decode = nullptr, *copy = nullptr;
+    wmtcmd_base *last = nullptr;
+    WMT::Buffer memory;
+    uint64_t offset = 0, size = 0, used = 0;
+  } blocks_;
   ClearUAV<MTLD3D12CommandAllocatorImpl> clear_uav_;
   // a UAV clear or a small copy joins the open compute pass, behind and before memory barriers, instead of a pass of
   // its own (startComputePass, endPass)
@@ -289,6 +298,9 @@ public:
   bool
   CopyD24(bool to_float, WMT::Buffer src, uint64_t src_offset, UINT src_pitch, WMT::Buffer dst,
           uint64_t dst_offset, UINT dst_pitch, WMTSize size);
+  // blocks of a compressed format the GPU lacks, decoded into `size` texels of a texture that stands for one
+  void
+  CopyBlocks(BlockCodec codec, const BufferTexels &src, WMTComputeCommandType src_type, TexturePlace dst, WMTSize size);
   // a copy between buffers as a dispatch of a thread a word, null where it has no pipeline
   wmtcmd_compute_dispatch *
   CopyWords(WMT::Buffer src, uint64_t src_offset, WMT::Buffer dst, uint64_t dst_offset, uint64_t words);
@@ -405,6 +417,7 @@ public:
     encoder_last->overlap = PassOverlap::Independent;
     large_icbs_.clear();
     settle_after_ = nullptr;
+    blocks_ = {}; // another list's passes may run beside this one's
     so_scratch_size_ = 0;
     event = nullptr;
     return S_OK;

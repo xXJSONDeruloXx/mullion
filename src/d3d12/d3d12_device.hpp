@@ -327,6 +327,12 @@ NoTiling(UINT *TotalTileCount, D3D12_PACKED_MIP_INFO *PackedMipInfo, D3D12_TILE_
     *SubresourceTilingCount = 0;
 }
 
+inline D3D12_TILE_SHAPE
+BlockTileShape(const MTL_DXGI_FORMAT_DESC &format, bool volume) {
+  const UINT narrow = format.BytesPerTexel == 8 ? 2 : 1;
+  return volume ? D3D12_TILE_SHAPE{64 * narrow, 64, 16} : D3D12_TILE_SHAPE{256 * narrow, 256, 1};
+}
+
 // a resource's tiles as D3D12 numbers them (MTLD3D12Resource::GetResourceTiling)
 struct Tiling {
   std::vector<D3D12_SUBRESOURCE_TILING> subresources;

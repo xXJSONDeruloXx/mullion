@@ -868,6 +868,55 @@ MTLD3D12CommandAllocatorImpl::CopyD24(
   return true;
 }
 
+void
+MTLD3D12CommandAllocatorImpl::CopyBlocks(
+    BlockCodec codec, const BufferTexels &src, WMTComputeCommandType src_type, TexturePlace dst, WMTSize size
+) {
+  constexpr uint64_t kFirstMemory = 1 << 20, kMostMemory = 16 << 20;
+  PassRecorder<MTLD3D12CommandAllocatorImpl> ctx{*this};
+  const uint64_t row = align(size.width * BlockTexelBytes(codec), 16);
+  const uint64_t rows = std::max<uint64_t>(kMostMemory / row / 4 * 4, 4);
+  for (uint64_t z = 0; z < size.depth; z++)
+    for (uint64_t y = 0; y < size.height; y += rows) {
+      const uint64_t height = std::min(rows, size.height - y), bytes = align(row * height, 256);
+      const bool joins = blocks_.copy && encoder_current == blocks_.copy &&
+                         static_cast<BlitEncoderData *>(encoder_current)->cmd_tail == blocks_.last;
+      if (!joins || bytes > blocks_.size - blocks_.used) {
+        if (bytes > blocks_.size || (joins && blocks_.size < kMostMemory)) {
+          blocks_.size = std::max(bytes, std::min(std::max(2 * blocks_.size, kFirstMemory), kMostMemory));
+          std::tie(blocks_.memory, blocks_.offset) = AllocateTempBuffer(blocks_.size, 256);
+          if (!blocks_.memory) {
+            blocks_ = {};
+            return;
+          }
+        }
+        blocks_.used = 0;
+        ctx.endPass();
+        ctx.startComputePass();
+        blocks_.decode = encoder_current;
+        ctx.endPass();
+        ctx.startBlitPass();
+        blocks_.copy = encoder_current;
+      }
+      const uint64_t memory = blocks_.offset + blocks_.used;
+      blocks_.used += bytes;
+      encoder_current = blocks_.decode;
+      block_decoder_.run(
+          codec, WMT::Buffer{src.buffer}, src.offset + z * src.bytes_per_image + y / 4 * src.bytes_per_row, src_type,
+          blocks_.memory, memory, {src.bytes_per_row, 0, row, 0, uint32_t(size.width), uint32_t(height)}, 1
+      );
+      encoder_current = blocks_.copy;
+      auto place = dst;
+      place.origin.y += y;
+      place.origin.z += z;
+      RecordCopy(
+          *this, BufferTexels{blocks_.memory, memory, row, row * height}, place, {size.width, height, 1},
+          WMTBlitCommandCopyFromScratchToTexture
+      );
+      blocks_.last = static_cast<BlitEncoderData *>(encoder_current)->cmd_tail;
+    }
+}
+
 wmtcmd_compute_dispatch *
 MTLD3D12CommandAllocatorImpl::CopyWords(
     WMT::Buffer src, uint64_t src_offset, WMT::Buffer dst, uint64_t dst_offset, uint64_t words

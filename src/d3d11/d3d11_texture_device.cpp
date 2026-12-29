@@ -329,7 +329,7 @@ MakeDeviceTexture(
           auto &data = pInitialData[sub.SubresourceId];
           initializer.initWithData(
               chroma.ptr(), chroma->current(), sub.ArraySlice, sub.MipLevel,
-              ptr_add(data.pSysMem, std::uintptr_t(data.SysMemPitch) * texture->height()), data.SysMemPitch, 0, 0
+              ptr_add(data.pSysMem, std::uintptr_t(data.SysMemPitch) * texture->height()), data.SysMemPitch, 0, {}
           );
         }
       }
@@ -351,7 +351,7 @@ MakeDeviceTexture(
         }
         initializer.initWithData(
             texture.ptr(), texture->current(), sub.ArraySlice, sub.MipLevel, data.pSysMem, data.SysMemPitch,
-            data.SysMemSlicePitch, format_desc.Flag
+            data.SysMemSlicePitch, format_desc
         );
       }
     }

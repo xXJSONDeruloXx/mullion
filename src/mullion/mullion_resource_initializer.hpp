@@ -43,7 +43,7 @@ public:
   uint64_t initWithZero(const Texture *texture, TextureAllocation *allocation, uint32_t slice, uint32_t level);
   uint64_t initWithData(
       const Texture *texture, TextureAllocation *allocation, uint32_t slice, uint32_t level, const void *data,
-      size_t row_pitch, size_t depth_pitch, uint32_t format_flags
+      size_t row_pitch, size_t depth_pitch, const MTL_DXGI_FORMAT_DESC &format
   );
 
   /*

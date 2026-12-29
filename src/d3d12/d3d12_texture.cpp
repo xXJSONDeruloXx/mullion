@@ -75,8 +75,11 @@ CheckCastableFormats(
         ((other.Flag & MTL_DXGI_FORMAT_BC) && !(own.Flag & MTL_DXGI_FORMAT_BC)))
       return FAIL(E_INVALIDARG);
     const bool same_family = DXGIFormatType(format) == family;
-    if (own_blocks && !same_family)
+    if (own_blocks && !same_family) {
+      if (own.Flag & MTL_DXGI_FORMAT_EMULATED_BC)
+        return FAIL(E_INVALIDARG); // a decoded texture has no blocks to view
       continue; // a separate texture holds these views (MakeTwins)
+    }
     const bool direct = own_blocks || (own_color && color(other));
     if (!same_family && !direct) {
       WARN("CheckCastableFormats: Metal has no view of format ", Format, " as ", format);
@@ -915,6 +918,23 @@ public:
     auto region = LocateCpuRegion(DstSubresource, pDstBox);
     if (!region)
       return FAIL(E_INVALIDARG);
+    MTL_DXGI_FORMAT_DESC format;
+    if (region->size.width && SUCCEEDED(MTLQueryDXGIFormat(device_->GetMTLDevice(), desc_.Format, format)) &&
+        (format.Flag & MTL_DXGI_FORMAT_EMULATED_BC)) {
+      const auto codec = MTLGetBlockCodec(format);
+      const auto &size = region->size;
+      const uint64_t row = size.width * BlockTexelBytes(codec), image = row * size.height;
+      std::vector<char> texels(image * size.depth);
+      DecodeBlocks(
+          codec, pSrcData, texels.data(), {SrcRowPitch, SrcSlicePitch, row, image, uint32_t(size.width), uint32_t(size.height)},
+          size.depth
+      );
+      region->storage->current()->texture().replaceRegion(
+          region->origin, size, region->level, region->slice, texels.data(), row,
+          desc_.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D ? image : 0
+      );
+      return S_OK;
+    }
     if (region->size.width)
       region->storage->current()->texture().replaceRegion(
           region->origin, region->size, region->level, region->slice, pSrcData, SrcRowPitch,
@@ -930,6 +950,12 @@ public:
     auto region = LocateCpuRegion(SrcSubresource, pSrcBox);
     if (!region)
       return FAIL(E_INVALIDARG);
+    MTL_DXGI_FORMAT_DESC format;
+    if (SUCCEEDED(MTLQueryDXGIFormat(device_->GetMTLDevice(), desc_.Format, format)) &&
+        (format.Flag & MTL_DXGI_FORMAT_EMULATED_BC)) {
+      ERR("D3D12Texture: a decoded texture of format ", desc_.Format, " has no blocks to read");
+      return E_NOTIMPL;
+    }
     if (region->size.width)
       region->storage->current()->texture().getBytes(
           region->origin, region->size, region->level, region->slice, pDstData, DstRowPitch,
@@ -1352,10 +1378,16 @@ public:
           UINT16(desc_.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D ? extent(desc_.DepthOrArraySize, shape.DepthInTexels) : 1)
       };
     };
-    auto size = device_->GetMTLDevice().sparseTileSize(
-        texture->textureType(), texture->pixelFormat(), texture->sampleCount(), device_->GetSparsePageSize()
-    );
-    shape = {UINT(size.width), UINT(size.height), UINT(size.depth)};
+    MTL_DXGI_FORMAT_DESC format;
+    if (SUCCEEDED(MTLQueryDXGIFormat(device_->GetMTLDevice(), desc_.Format, format)) &&
+        (format.Flag & MTL_DXGI_FORMAT_EMULATED_BC)) {
+      shape = BlockTileShape(format, desc_.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D);
+    } else {
+      auto size = device_->GetMTLDevice().sparseTileSize(
+          texture->textureType(), texture->pixelFormat(), texture->sampleCount(), device_->GetSparsePageSize()
+      );
+      shape = {UINT(size.width), UINT(size.height), UINT(size.depth)};
+    }
     auto [first, bytes] = dense_tiles ? dense_tail_ : texture->current()->texture().sparseTail();
     packed.NumStandardMips = UINT8(std::min<uint64_t>(first, mips));
     packed.NumPackedMips = UINT8(mips - packed.NumStandardMips);

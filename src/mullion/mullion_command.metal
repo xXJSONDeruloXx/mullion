@@ -23,6 +23,7 @@
 #include <metal_integer>
 #include <metal_stdlib>
 #include "../airconv/airconv_ray.h"
+#include "mullion_block_decoder.hpp"
 #include "mullion_command_constants.hpp"
 
 using namespace metal;
@@ -1437,6 +1438,51 @@ static void ray_trace(thread MullionRayContext &parent, thread SM50_RAY_TRACE &t
   *(device packed_uint3 *)(dst + pos.z * layout.dst_image + pos.y * layout.dst_row +
                           pos.x * sizeof(packed_uint3)) = packed_uint3(rgba.xyz);
 }
+
+// a texel of the grid is a block, whose texels past the copy's size are left out
+template <uint codec>
+[[kernel]] void cs_decode_blocks(
+    device const uchar *src [[buffer(0)]], device uchar *dst [[buffer(1)]],
+    constant BlockCopyLayout &layout [[buffer(2)]], uint3 pos [[thread_position_in_grid]]) {
+  constexpr uint words = BlockWords(BlockCodec(codec)), bytes = BlockTexelBytes(BlockCodec(codec));
+  auto in = (device const uint *)(src + pos.z * layout.src_image + pos.y * layout.src_row) + pos.x * words;
+  auto out = dst + pos.z * layout.dst_image + 4 * pos.y * layout.dst_row + 4 * pos.x * bytes;
+  Block block = {};
+  for (uint i = 0; i < words; i++)
+    block.words[i] = in[i];
+  BlockTexels texels;
+  DecodeBlock(BlockCodec(codec), block, texels);
+  const uint2 size = min(uint2(layout.width, layout.height) - 4 * pos.xy, 4);
+  for (uint y = 0; y < size.y; y++) {
+    auto row = out + y * layout.dst_row;
+    for (uint x = 0; x < size.x; x++) {
+      const uint i = 4 * y + x;
+      if (bytes == 1)
+        row[x] = uchar(texels.low[i]);
+      else if (bytes == 2)
+        ((device ushort *)row)[x] = ushort(texels.low[i]);
+      else if (bytes == 4)
+        ((device uint *)row)[x] = texels.low[i];
+      else
+        ((device uint2 *)row)[x] = uint2(texels.low[i], texels.high[i]);
+    }
+  }
+}
+
+#define DECODE_BLOCKS(codec)                                                                                           \
+  template [[host_name("cs_decode_blocks_" #codec)]] [[kernel]] void cs_decode_blocks<codec>(                          \
+      device const uchar *, device uchar *, constant BlockCopyLayout &, uint3);
+DECODE_BLOCKS(0)
+DECODE_BLOCKS(1)
+DECODE_BLOCKS(2)
+DECODE_BLOCKS(3)
+DECODE_BLOCKS(4)
+DECODE_BLOCKS(5)
+DECODE_BLOCKS(6)
+DECODE_BLOCKS(7)
+DECODE_BLOCKS(8)
+DECODE_BLOCKS(9)
+#undef DECODE_BLOCKS
 
 [[kernel]] void cs_unpack_d24(
     device const uchar *src [[buffer(0)]], device uchar *dst [[buffer(1)]],
