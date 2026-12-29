@@ -40,6 +40,7 @@ template <typename Context> struct PassRecorder {
 
   WMT::Reference<WMT::ComputePipelineState> getComputePipeline(std::string name);
   void startComputePass();
+  void startComputePassAfterLast();
   void endPass();
   void startBlitPass();
   void startRenderPass();
@@ -315,11 +316,12 @@ public:
     ctx_.dispatch({(layout.width + 3) / 4, (layout.height + 3) / 4, depth});
   }
 
-  // in a compute pass of its own, with a blit pass after it for the copy of the texels
+  // in a compute pass of its own, after all that is encoded (the blocks may be what a blit wrote), with a blit pass
+  // after it for the copy of the texels
   void runAlone(BlockCodec codec, WMT::Buffer src, uint64_t src_offset, WMT::Buffer dst, uint64_t dst_offset,
                 const BlockCopyLayout &layout, uint64_t depth) {
     ctx_.endPass();
-    ctx_.startComputePass();
+    ctx_.startComputePassAfterLast();
     run(codec, src, src_offset, WMTComputeCommandSetBuffer, dst, dst_offset, layout, depth);
     ctx_.endPass();
     ctx_.startBlitPass();

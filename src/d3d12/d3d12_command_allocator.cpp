@@ -910,7 +910,7 @@ MTLD3D12CommandAllocatorImpl::CopyBlocks(
       place.origin.y += y;
       place.origin.z += z;
       RecordCopy(
-          *this, BufferTexels{blocks_.memory, memory, row, 0}, place, {size.width, height, 1},
+          *this, BufferTexels{blocks_.memory, memory, row, row * height}, place, {size.width, height, 1},
           WMTBlitCommandCopyFromScratchToTexture
       );
       blocks_.last = static_cast<BlitEncoderData *>(encoder_current)->cmd_tail;

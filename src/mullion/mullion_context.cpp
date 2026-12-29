@@ -2043,6 +2043,12 @@ PassRecorder<ArgumentEncodingContext>::startComputePass() {
 
 template <>
 void
+PassRecorder<ArgumentEncodingContext>::startComputePassAfterLast() {
+  ctx.startComputePass(0)->fence_wait.set(ctx.encoder_last->id);
+}
+
+template <>
+void
 PassRecorder<ArgumentEncodingContext>::endPass() {
   ctx.endPass();
 }
