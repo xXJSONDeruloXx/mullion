@@ -28,6 +28,17 @@ enum class FormatCapability : int {
 
 inline constexpr auto kPixelFormatCount = WMTPixelFormatBGR10_XR_sRGB + 1;
 
+// 64-bit atomics in textures, and the minimum and maximum of them in buffers. of the Apple8 GPUs the M2 has them and
+// the A15 and A16 do not (Metal feature set tables)
+inline bool
+SupportsAtomic64(WMT::Device device) {
+#ifdef MULLION_IOS
+  return device.supportsFamily(WMTGPUFamilyApple9);
+#else
+  return device.supportsFamily(WMTGPUFamilyApple8);
+#endif
+}
+
 class FormatCapabilities {
 public:
   [[nodiscard]] bool Inspect(WMT::Device device);

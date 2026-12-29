@@ -186,7 +186,7 @@ Buffer::prepareAllocationViews(BufferAllocation *allocation) {
     if (viewDescriptors_[version].write && !allocation->flags().test(BufferAllocationFlag::GpuReadonly)) {
       usage |= WMTTextureUsageShaderWrite;
       if (format == WMTPixelFormatR32Uint || format == WMTPixelFormatR32Sint ||
-          (format == WMTPixelFormatRG32Uint && device_.supportsFamily(WMTGPUFamilyApple8))) {
+          (format == WMTPixelFormatRG32Uint && SupportsAtomic64(device_))) {
         usage |= WMTTextureUsageShaderAtomic;
       }
     }

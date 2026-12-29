@@ -1,4 +1,5 @@
 #include "mullion_info.hpp"
+#include "mullion_format.hpp"
 #include "config/config.hpp"
 #include <algorithm>
 #include <cerrno>
@@ -95,7 +96,7 @@ GPUShaderFlags(WMT::Device device) {
     ERR("Invalid MULLION_SHADER_FLAGS '", given, "'; using device defaults");
   }
   uint32_t flags = 0;
-  if (!device.supportsFamily(WMTGPUFamilyApple8))
+  if (!SupportsAtomic64(device))
     flags |= SM50_SHADER_FLAG_NO_ATOMIC_MINMAX64;
   // D3D snaps each NaN coordinate to fixed-point zero (D3D11.3, 3.2.4.1). Metal can select the far edge
   // instead. Correct the coordinate before sampling, preserving the other axes and the sampled values.

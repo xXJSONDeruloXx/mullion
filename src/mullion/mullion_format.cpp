@@ -136,7 +136,7 @@ FormatCapabilities::Inspect(WMT::Device device) {
   if (device.supports32BitMSAA())
     for (auto format : {WMTPixelFormatRGBA32Uint, WMTPixelFormatRGBA32Sint})
       capabilities_[format] |= MSAA;
-  if (device.supportsFamily(WMTGPUFamilyApple8)) {
+  if (SupportsAtomic64(device)) {
     capabilities_[WMTPixelFormatRG32Uint] |= Atomic;
     filter32 |= device.supportsFamily(WMTGPUFamilyApple9);
   }
