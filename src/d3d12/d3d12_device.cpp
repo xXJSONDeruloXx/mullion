@@ -1390,7 +1390,7 @@ public:
         return FAIL(E_INVALIDARG);
       auto *out = reinterpret_cast<D3D12_FEATURE_DATA_D3D12_OPTIONS12 *>(pFeatureData);
       // a format list's casts Metal has no view of are views of the texture's blocks and twins (MakeTwins)
-      out->RelaxedFormatCastingSupported = TRUE;
+      out->RelaxedFormatCastingSupported = GetMTLDevice().supportsBCTextureCompression();
       // ID3D12Device10's layouts and ID3D12GraphicsCommandList7::Barrier
       out->EnhancedBarriersSupported = TRUE;
       out->MSPrimitivesPipelineStatisticIncludesCulledPrimitives = D3D12_TRI_STATE_FALSE;

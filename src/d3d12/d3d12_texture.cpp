@@ -75,8 +75,11 @@ CheckCastableFormats(
         ((other.Flag & MTL_DXGI_FORMAT_BC) && !(own.Flag & MTL_DXGI_FORMAT_BC)))
       return FAIL(E_INVALIDARG);
     const bool same_family = DXGIFormatType(format) == family;
-    if (own_blocks && !same_family)
+    if (own_blocks && !same_family) {
+      if (own.Flag & MTL_DXGI_FORMAT_EMULATED_BC)
+        return FAIL(E_INVALIDARG); // a decoded texture has no blocks to view
       continue; // a separate texture holds these views (MakeTwins)
+    }
     const bool direct = own_blocks || (own_color && color(other));
     if (!same_family && !direct) {
       WARN("CheckCastableFormats: Metal has no view of format ", Format, " as ", format);
