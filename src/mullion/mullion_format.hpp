@@ -4,6 +4,7 @@
 
 #include "Metal.hpp"
 #include "dxgi.h"
+#include "mullion_block_decoder.hpp"
 
 namespace mullion {
 
@@ -66,6 +67,8 @@ enum MTL_DXGI_FORMAT_FLAG {
   MTL_DXGI_FORMAT_EMULATED_LINEAR_DEPTH_STENCIL = 512,
   MTL_DXGI_FORMAT_VIDEO_PLANAR = 1024,
   MTL_DXGI_FORMAT_EMULATED_RGB32 = 2048,
+  // a compressed format the GPU lacks: the texture holds the decoded texels (mullion_block_decoder.hpp)
+  MTL_DXGI_FORMAT_EMULATED_BC = 4096,
 };
 
 struct MTL_DXGI_FORMAT_DESC {
@@ -106,6 +109,12 @@ uint32_t MTLGetTexelSize(WMTPixelFormat format);
 
 // the texels on a side of what MTLGetTexelSize measures: a compressed format's block, or one
 uint32_t BlockExtent(WMTPixelFormat format);
+
+// how the blocks of an MTL_DXGI_FORMAT_EMULATED_BC format decode
+BlockCodec MTLGetBlockCodec(const MTL_DXGI_FORMAT_DESC &format);
+
+// the kernel's work, for what the CPU writes
+void DecodeBlocks(BlockCodec codec, const void *src, void *dst, const BlockCopyLayout &layout, uint32_t depth);
 
 FormatCapability MTLGetDXGIFormatCapability(const MTL_DXGI_FORMAT_DESC &format, FormatCapability capability);
 

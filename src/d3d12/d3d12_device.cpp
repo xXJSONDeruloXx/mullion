@@ -3412,6 +3412,19 @@ public:
     }
     MTL_DXGI_FORMAT_DESC format{};
     bool compressed = SUCCEEDED(MTLQueryDXGIFormat(GetMTLDevice(), Format, format)) && (format.Flag & MTL_DXGI_FORMAT_BC);
+    // decoded blocks fill more than the tiles the application maps for them
+    if (format.Flag & MTL_DXGI_FORMAT_EMULATED_BC) {
+      const auto shape = BlockTileShape(format, Info.type == WMTTextureType3D);
+      Tail = {Info.mipmap_level_count, 0};
+      for (uint32_t mip = 0; mip < Info.mipmap_level_count; mip++) {
+        const uint64_t width = std::max(Info.width >> mip, 1u), height = std::max(Info.height >> mip, 1u);
+        if (Tail.first == Info.mipmap_level_count && (width < shape.WidthInTexels || height < shape.HeightInTexels))
+          Tail.first = mip;
+        if (mip >= Tail.first)
+          Tail.second += (width + 3) / 4 * ((height + 3) / 4) * std::max(Info.depth >> mip, 1u) * format.BytesPerTexel;
+      }
+      return false;
+    }
     // a format with no size of its own, a planar one, tests nothing and holds
     bool holds = GetMTLDevice().sparseTailHolds(Info, compressed ? 4 : 1, compressed ? 4 : 1, format.BytesPerTexel, Tail) &&
                  (!compressed || ReadsBlocksWhereWritten(Info));

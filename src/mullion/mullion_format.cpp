@@ -535,6 +535,26 @@ DXGIFormatType(uint32_t format) {
   return format < dxgi_families.size() ? dxgi_families[format] : format;
 }
 
+// the format of an emulated compressed format's texels
+static WMTPixelFormat
+DecodedBlockFormat(WMTPixelFormat format) {
+  switch (format) {
+  case WMTPixelFormatBC4_RUnorm:
+    return WMTPixelFormatR8Unorm;
+  case WMTPixelFormatBC4_RSnorm:
+    return WMTPixelFormatR8Snorm;
+  case WMTPixelFormatBC5_RGUnorm:
+    return WMTPixelFormatRG8Unorm;
+  case WMTPixelFormatBC5_RGSnorm:
+    return WMTPixelFormatRG8Snorm;
+  case WMTPixelFormatBC6H_RGBFloat:
+  case WMTPixelFormatBC6H_RGBUfloat:
+    return WMTPixelFormatRGBA16Float;
+  default:
+    return Is_sRGBVariant(format) ? WMTPixelFormatRGBA8Unorm_sRGB : WMTPixelFormatRGBA8Unorm;
+  }
+}
+
 int32_t
 MTLQueryDXGIFormat(WMT::Device device, uint32_t format, MTL_DXGI_FORMAT_DESC &description, uint32_t plane) {
   // a swizzled view format (mullion_swizzled_format.h): the base format, typed, with the swizzle in the pixel format's
@@ -595,6 +615,13 @@ MTLQueryDXGIFormat(WMT::Device device, uint32_t format, MTL_DXGI_FORMAT_DESC &de
   else
     description = {};
   description.PlaneFormat = format;
+  if (description.Flag & MTL_DXGI_FORMAT_BC) {
+    static const bool supported = device.supportsBCTextureCompression();
+    if (!supported) {
+      description.Flag |= MTL_DXGI_FORMAT_EMULATED_BC;
+      description.PixelFormat = description.BufferPixelFormat = DecodedBlockFormat(description.PixelFormat);
+    }
+  }
   if (format == DXGI_FORMAT_NV12) {
     // DirectX-Headers, GetPlaneCount and GetPlaneSubsampledSizeAndFormatForCopyableLayout
     if (plane != ~0u && plane >= 2)
@@ -611,6 +638,49 @@ MTLQueryDXGIFormat(WMT::Device device, uint32_t format, MTL_DXGI_FORMAT_DESC &de
     description.BufferPixelFormat = description.PixelFormat;
   }
   return description.PixelFormat != WMTPixelFormatInvalid ? S_OK : E_FAIL;
+}
+
+BlockCodec
+MTLGetBlockCodec(const MTL_DXGI_FORMAT_DESC &format) {
+  const bool is_signed = format.PixelFormat == WMTPixelFormatR8Snorm || format.PixelFormat == WMTPixelFormatRG8Snorm;
+  switch (DXGIFormatType(format.PlaneFormat)) {
+  case DXGI_FORMAT_BC2_TYPELESS:
+    return BlockCodec::BC2;
+  case DXGI_FORMAT_BC3_TYPELESS:
+    return BlockCodec::BC3;
+  case DXGI_FORMAT_BC4_TYPELESS:
+    return is_signed ? BlockCodec::BC4Snorm : BlockCodec::BC4Unorm;
+  case DXGI_FORMAT_BC5_TYPELESS:
+    return is_signed ? BlockCodec::BC5Snorm : BlockCodec::BC5Unorm;
+  case DXGI_FORMAT_BC6H_TYPELESS:
+    return format.PlaneFormat == DXGI_FORMAT_BC6H_SF16 ? BlockCodec::BC6HSfloat : BlockCodec::BC6HUfloat;
+  case DXGI_FORMAT_BC7_TYPELESS:
+    return BlockCodec::BC7;
+  default:
+    return BlockCodec::BC1;
+  }
+}
+
+void
+DecodeBlocks(BlockCodec codec, const void *src, void *dst, const BlockCopyLayout &layout, uint32_t depth) {
+  const uint32_t block_bytes = BlockWords(codec) * sizeof(uint32_t), bytes = BlockTexelBytes(codec);
+  for (uint32_t z = 0; z < depth; z++)
+    for (uint32_t y = 0; y < layout.height; y += 4)
+      for (uint32_t x = 0; x < layout.width; x += 4) {
+        Block block{};
+        memcpy(block.words,
+               static_cast<const char *>(src) + z * layout.src_image + y / 4 * layout.src_row + x / 4 * block_bytes,
+               block_bytes);
+        BlockTexels texels;
+        DecodeBlock(codec, block, texels);
+        for (uint32_t i = 0; i < 16; i++) {
+          const uint32_t tx = x + i % 4, ty = y + i / 4;
+          if (tx >= layout.width || ty >= layout.height)
+            continue;
+          const uint32_t texel[] = {texels.low[i], bytes > 4 ? texels.high[i] : 0};
+          memcpy(static_cast<char *>(dst) + z * layout.dst_image + ty * layout.dst_row + tx * bytes, texel, bytes);
+        }
+      }
 }
 
 void
@@ -963,6 +1033,8 @@ FormatCapability
 MTLGetDXGIFormatCapability(const MTL_DXGI_FORMAT_DESC &format, FormatCapability capability) {
   if (format.Flag & MTL_DXGI_FORMAT_EMULATED_RGB32)
     return FormatCapability::None;
+  if (format.Flag & MTL_DXGI_FORMAT_EMULATED_BC)
+    return capability & (FormatCapability::Filter | FormatCapability::Sparse);
   return capability;
 }
 
@@ -1019,7 +1091,7 @@ TextureFormatSupport(
   if (pixel == WMTPixelFormatR32Uint || pixel == WMTPixelFormatR16Uint)
     support1 |= D3D11_FORMAT_SUPPORT_IA_INDEX_BUFFER;
 
-  auto capability = format_caps[pixel];
+  auto capability = MTLGetDXGIFormatCapability(layout, format_caps[pixel]);
   // D3D11.3 19.1.4 allows shaders to read the shared-exponent format but nothing to render to it
   if (format == DXGI_FORMAT_R9G9B9E5_SHAREDEXP)
     capability = capability & Filter;

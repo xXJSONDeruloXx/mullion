@@ -293,4 +293,31 @@ private:
   WMT::Reference<WMT::ComputePipelineState> pipelines_[2];
 };
 
+// the kernels that decode a compressed format's blocks, in a compute pass that is open
+template <typename Context, WMTComputeCommandType Staging = WMTComputeCommandSetBuffer> class BlockDecoder {
+public:
+  BlockDecoder(Context &ctx) : ctx_(ctx) {}
+
+  void run(BlockCodec codec, WMT::Buffer src, uint64_t src_offset, WMTComputeCommandType src_type, WMT::Buffer dst,
+           uint64_t dst_offset, const BlockCopyLayout &layout, uint64_t depth) {
+    auto &pso = pipelines_[uint32_t(codec)];
+    if (!pso) {
+      pso = ctx_.getComputePipeline("cs_decode_blocks_" + std::to_string(uint32_t(codec)));
+      if (!pso) {
+        ERR("Failed to create the pipeline that decodes compressed textures");
+        abort();
+      }
+    }
+    ctx_.setComputePSO(pso, {pso.threadExecutionWidth(), 1, 1});
+    ctx_.setComputeBuffer(0, src, src_offset, src_type);
+    ctx_.setComputeBuffer(1, dst, dst_offset, Staging);
+    ctx_.setComputeConstants(2, layout);
+    ctx_.dispatch({(layout.width + 3) / 4, (layout.height + 3) / 4, depth});
+  }
+
+private:
+  PassRecorder<Context> ctx_;
+  WMT::Reference<WMT::ComputePipelineState> pipelines_[kBlockCodecs];
+};
+
 } // namespace mullion

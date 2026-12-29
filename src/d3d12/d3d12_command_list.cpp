@@ -2875,8 +2875,8 @@ public:
 
   // a copy between textures. Metal copies within one format: formats of one type group copy from a view of the source
   // in the destination's, where the source has one. what has no such view (depth, and a reinterpret copy: CopyResource's Remarks) goes by its
-  // bytes through a buffer, where a block of a compressed format is a texel of the other. `dst_extent` is the
-  // destination level's
+  // bytes through a buffer, where a block of a compressed format is a texel of the other. a texture that stands for a
+  // compressed one takes blocks decoded, and has none to give. `dst_extent` is the destination level's
   void
   CopyTexels(
       Texture *src, const MTL_DXGI_FORMAT_DESC &src_format, uint32_t src_level, uint32_t src_slice, WMTOrigin src_origin,
@@ -2885,7 +2885,20 @@ public:
   ) {
     TexturePlace from{src->current()->texture(), src_level, src_slice, src_origin},
         to{dst->current()->texture(), dst_level, dst_slice, dst_origin};
-    bool same = src->pixelFormat() == dst->pixelFormat();
+    const bool src_decoded = src_format.Flag & MTL_DXGI_FORMAT_EMULATED_BC,
+               dst_decoded = dst_format.Flag & MTL_DXGI_FORMAT_EMULATED_BC;
+    if (src_decoded && !dst_decoded) {
+      WARN("CopyTexels: a decoded texture of format ", src_format.PlaneFormat, " has no blocks to copy");
+      return;
+    }
+    if (src_decoded) {
+      // the levels' own sizes, where the application gives whole blocks
+      size.width = std::min({size.width, std::max(src->width() >> src_level, 1u) - src_origin.x,
+                             dst_extent.right - dst_origin.x});
+      size.height = std::min({size.height, std::max(src->height() >> src_level, 1u) - src_origin.y,
+                              dst_extent.bottom - dst_origin.y});
+    }
+    bool same = src->pixelFormat() == dst->pixelFormat() && src_decoded == dst_decoded;
     if (same || (DXGIFormatType(src_format.PlaneFormat) == DXGIFormatType(dst_format.PlaneFormat) &&
                  !DepthStencilPlanarFlags(src->pixelFormat()) && !DepthStencilPlanarFlags(dst->pixelFormat()) &&
                  (Forget_sRGB(src->pixelFormat()) == Forget_sRGB(dst->pixelFormat()) ||
@@ -2895,11 +2908,12 @@ public:
       RecordCopy(*allocator_.ptr(), from, to, size);
       return;
     }
-    const uint32_t src_unit = src_format.Flag & MTL_DXGI_FORMAT_BC ? 4 : 1,
-                   dst_unit = dst_format.Flag & MTL_DXGI_FORMAT_BC ? 4 : 1;
+    const uint32_t src_unit = (src_format.Flag & MTL_DXGI_FORMAT_BC) && !src_decoded ? 4 : 1,
+                   dst_unit = (dst_format.Flag & MTL_DXGI_FORMAT_BC) && !src_decoded ? 4 : 1;
     const uint64_t wide = align(size.width, src_unit) / src_unit, high = align(size.height, src_unit) / src_unit;
+    const uint64_t bytes_per_texel = src_decoded ? MTLGetTexelSize(src->pixelFormat()) : src_format.BytesPerTexel;
     // a multisampled texel is its samples
-    const uint64_t bytes_per_row = wide * src_format.BytesPerTexel * src->sampleCount(),
+    const uint64_t bytes_per_row = wide * bytes_per_texel * src->sampleCount(),
                    bytes_per_image = bytes_per_row * high;
     auto [buffer, offset] = allocator_->AllocateTempBuffer(bytes_per_image * size.depth, 256);
 
@@ -2908,7 +2922,10 @@ public:
     // the units in the destination's texels, which a level smaller than a block does not have all of
     size.width = std::min<uint64_t>(wide * dst_unit, dst_extent.right - dst_origin.x);
     size.height = std::min<uint64_t>(high * dst_unit, dst_extent.bottom - dst_origin.y);
-    RecordCopy(*allocator_.ptr(), texels, to, size, WMTBlitCommandCopyFromScratchToTexture);
+    if (dst_decoded && !src_decoded)
+      allocator_->CopyBlocks(MTLGetBlockCodec(dst_format), texels, WMTComputeCommandSetScratch, to, size);
+    else
+      RecordCopy(*allocator_.ptr(), texels, to, size, WMTBlitCommandCopyFromScratchToTexture);
   }
 
   struct RepeatedUpload {
@@ -3043,9 +3060,12 @@ public:
       }
       auto dst_planar_count = dst_format.PlanarCount;
 
-      // RGB32 and D24 need a conversion kernel, so their copies must end the current render pass.
+      // RGB32, D24 and blocks need a conversion kernel, so their copies must end the current render pass.
       Hoisted hoisted{this};
-      if (dst_format.Flag & (MTL_DXGI_FORMAT_EMULATED_RGB32 | MTL_DXGI_FORMAT_EMULATED_D24))
+      const bool decodes = (dst_format.Flag & MTL_DXGI_FORMAT_EMULATED_BC) &&
+                           (pSrc->Type == D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT ||
+                            !(src_format.Flag & MTL_DXGI_FORMAT_EMULATED_BC));
+      if (decodes || (dst_format.Flag & (MTL_DXGI_FORMAT_EMULATED_RGB32 | MTL_DXGI_FORMAT_EMULATED_D24)))
         PreBlit();
       else
         PreCopy(hoisted, pDst->pResource, pDst->SubresourceIndex, pSrc->pResource,
@@ -3115,6 +3135,13 @@ public:
         cmd_cp.slice = dst_slice;
         cmd_cp.options = PlaneOption(dst_planar_count, dst_planar);
         cmd_cp.origin = {DstX, DstY, DstZ};
+        if (decodes) {
+          allocator_->CopyBlocks(
+              MTLGetBlockCodec(dst_format), {source, src_offset, row_pitch, image_pitch}, WMTComputeCommandSetBuffer,
+              {cmd_cp.dst, dst_level, dst_slice, cmd_cp.origin}, cmd_cp.size
+          );
+          return;
+        }
         if (upload == source && dst_planar_count == 1 && dst->textureType() == WMTTextureType2D &&
             !dst->isSparse() && JoinUpload(cmd_cp, dst_block_width == 1 ? dst_format.BytesPerTexel : 0))
           return;
@@ -3186,6 +3213,10 @@ public:
         auto src = resource->texture->plane(src_planar);
 
         auto src_planar_count = src_format.PlanarCount;
+        if (src_format.Flag & MTL_DXGI_FORMAT_EMULATED_BC) {
+          WARN("CopyTextureRegion: a decoded texture of format ", src_format.PlaneFormat, " has no blocks to copy");
+          return;
+        }
 
         auto block_width = dst_format.Flag & MTL_DXGI_FORMAT_BC ? 4 : 1;
         auto dst_depth_pitch = src->textureType() == WMTTextureType3D
@@ -3245,8 +3276,14 @@ public:
     );
     // a texture of two planes copies itself through CopyTextureRegion
     Hoisted hoisted{this};
-    if (DstDesc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER ||
-        !(pSrc->texture->chroma || pDst->texture->chroma))
+    MTL_DXGI_FORMAT_DESC src_format{}, dst_format{};
+    if (DstDesc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER) {
+      MTLQueryDXGIFormat(device_->GetMTLDevice(), SrcDesc.Format, src_format);
+      MTLQueryDXGIFormat(device_->GetMTLDevice(), DstDesc.Format, dst_format);
+    }
+    const bool decodes = (dst_format.Flag & ~src_format.Flag) & MTL_DXGI_FORMAT_EMULATED_BC;
+    if (!decodes && (DstDesc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER ||
+                     !(pSrc->texture->chroma || pDst->texture->chroma)))
       PreCopy(hoisted, pDstResource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, pSrcResource,
               D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES);
     else
@@ -3274,10 +3311,9 @@ public:
     }
 
     // textures of two formats: every subresource, as a copy of each is
-    MTL_DXGI_FORMAT_DESC src_format, dst_format;
-    if (pDst->texture->pixelFormat() != pSrc->texture->pixelFormat() &&
-        SUCCEEDED(MTLQueryDXGIFormat(device_->GetMTLDevice(), SrcDesc.Format, src_format)) &&
-        SUCCEEDED(MTLQueryDXGIFormat(device_->GetMTLDevice(), DstDesc.Format, dst_format))) {
+    if ((pDst->texture->pixelFormat() != pSrc->texture->pixelFormat() ||
+         ((src_format.Flag ^ dst_format.Flag) & MTL_DXGI_FORMAT_EMULATED_BC)) &&
+        src_format.PixelFormat && dst_format.PixelFormat) {
       UINT slices = SrcDesc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D ? 1 : SrcDesc.DepthOrArraySize;
       for (UINT slice = 0; slice < slices; slice++)
         for (UINT level = 0; level < SrcDesc.MipLevels; level++) {
@@ -3339,6 +3375,13 @@ public:
       uint32_t image = tile / shape.DepthInTexels, row = image / (shape.HeightInTexels / block);
       BufferTexels rows{linear, at, row, image};
       TexturePlace tiled{texture->current()->texture(), uint32_t(place.level), uint32_t(place.slice), origin};
+      if (format.Flag & MTL_DXGI_FORMAT_EMULATED_BC) {
+        if (in)
+          allocator_->CopyBlocks(MTLGetBlockCodec(format), rows, WMTComputeCommandSetBuffer, tiled, extent);
+        else
+          WARN("CopyTiles: a decoded texture of format ", format.PlaneFormat, " has no blocks to copy");
+        continue;
+      }
       if (in)
         RecordCopy(*allocator_.ptr(), rows, tiled, extent);
       else

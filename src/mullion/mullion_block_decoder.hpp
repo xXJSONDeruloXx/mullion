@@ -221,7 +221,8 @@ inline uint32_t
 HalfBC6H(int32_t value, bool is_signed) {
   if (!is_signed)
     return uint32_t(value * 31) >> 6;
-  return value < 0 ? 0x8000 | uint32_t(-value * 31) >> 5 : uint32_t(value * 31) >> 5;
+  const uint32_t size = uint32_t((value < 0 ? -value : value) * 31) >> 5;
+  return value < 0 && size ? 0x8000 | size : size;
 }
 
 inline void
