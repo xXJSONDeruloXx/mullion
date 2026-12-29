@@ -14,11 +14,11 @@ The [choice of command queue](ARCHITECTURE.md#metal-3-and-metal-4) depends on th
 |---|---|---|
 | Feature level | 12_2 | Levels 12_0 and above require tiled resources. Builds with `MULLION_NO_PRIVATE_API` lack output merger logic operations and stop at 11_0. |
 | Tiled and reserved resources | Tier 4 | Metal needs placement sparse resources and [64 KiB tiles](https://learn.microsoft.com/en-us/windows/win32/direct3d12/constants), available from macOS 26.4. Without them, or with `d3d12.tiledResources = False`, the maximum feature level is 11_1 or below. |
-| Ray tracing | Tier 1.1 | `MULLION_D3D12_RAYTRACING=0` disables ray tracing and limits the feature level to 12_1 or below. |
+| Ray tracing | Tier 1.1 | `MULLION_D3D12_RAYTRACING=0` disables ray tracing and limits the feature level to 12_1 or below. On iOS it is off unless the variable is `1`. |
 | View instancing | Tier 1 | Mullion issues one draw per view. |
 | Depth bounds test | Supported | Apple10 and later GPUs use hardware depth bounds. Earlier families use a pixel shader. |
 | Writable multisample textures | [Eight hardware samples](../src/mullion/mullion_format.hpp) required | Shader writes use an array texture synchronized at barriers. Four hardware samples cannot preserve eight distinct writes. |
-| Relaxed format casting | Supported | A game can declare a [list of view formats](#texture-views). The separate `CastingFullyTypedFormatSupported` query requires Apple10 or later. |
+| Relaxed format casting | Supported | A game can declare a [list of view formats](#texture-views). The separate `CastingFullyTypedFormatSupported` query requires Apple10 or later. Unavailable on a GPU without block compression. |
 
 Mullion also reports resource binding tier 3, resource heap tier 2, mesh shaders tier 1 and programmable sample
 positions tier 1. It supports amplification and geometry shaders, tessellation, stream output after tessellation,
@@ -36,6 +36,16 @@ When reporting [stale pixels after a format change](https://github.com/dttdrv/mu
 order of the upload, view creation and any partial writes. A useful check reads back both the changed region and
 the untouched bytes. See the [numeric](../tests/d3d12/d3d12_castable_formats.cpp) and
 [block-compressed](../tests/d3d12/d3d12_block_casts.cpp) format tests.
+
+### GPUs without block compression
+
+Apple GPUs up to the A16 cannot sample BC1 to BC7. There Mullion [decodes](../src/mullion/mullion_block_decoder.hpp)
+the blocks of each upload and copy to an uncompressed format, in D3D11 and D3D12. BC1, BC2, BC3 and BC7 take 4 bytes
+a texel, BC4 1, BC5 2 and BC6H 8. The blocks are not kept, which leaves these limits:
+
+- a copy from such a texture to a buffer, a staging texture or an uncompressed texture does nothing but log a warning;
+- a typeless BC4, BC5 or BC6H texture is decoded as unsigned, whatever views it gets;
+- BC4 and BC5 values are rounded to 8 bits.
 
 ## Emulated features
 
